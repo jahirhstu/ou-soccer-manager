@@ -1,6 +1,6 @@
 export type CashFilters = { from?: string; to?: string; season?: string; page?: string; pageSize?: string };
-export type CashRow = { id: string; number: number; date: string; particulars: string; description: string; season: string; money_in: number; money_out: number; balance: number };
-export type CashReport = { opening: number; closing: number; money_in: number; money_out: number; current_player_credit: number; projected_player_credit: number; current_club_balance: number; projected_club_surplus: number; dashboard_current_difference?: number; dashboard_projected_difference?: number; count: number; page: number; rows: CashRow[] };
+export type CashRow = { category: "cash" | "non_cash"; current_club_balance: number; projected_club_surplus: number; id: string; number: number; date: string; particulars: string; description: string; season: string; money_in: number; money_out: number; balance: number };
+export type CashReport = { ledger_version: 2; opening_current_club_balance: number; opening_projected_club_surplus: number; opening: number; closing: number; money_in: number; money_out: number; current_player_credit: number; projected_player_credit: number; current_club_balance: number; projected_club_surplus: number; dashboard_current_difference?: number; dashboard_projected_difference?: number; count: number; page: number; rows: CashRow[] };
 export function cashReportFilters(filters: CashFilters) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const from = filters.from || `${today.slice(0, 7)}-01`;
@@ -15,13 +15,9 @@ export function cashReportFilters(filters: CashFilters) {
 export function cashReportCsv(report: CashReport) {
   const cell = (value: unknown) => { const text = String(value ?? ''); return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
   return [
-    ['No.', 'Date', 'Particulars', 'Season', 'In', 'Out', 'Running Cash Balance', 'Description'],
-    ['', '', 'Opening Cash Balance', '', '', '', report.opening, ''],
-    ...report.rows.map(r => [r.number, r.date, r.particulars, r.season, r.money_in, r.money_out, r.balance, r.description]),
-    ['', '', 'Closing Cash Balance', '', report.money_in, report.money_out, report.closing, ''],
-    ['', '', 'Less: unused player funds', '', '', '', report.current_player_credit, 'Excludes upcoming session charges'],
-    ['', '', 'Current Club Balance', '', '', '', report.current_club_balance, 'Cash minus unused player funds'],
-    ['', '', 'Less: player credit after posted upcoming fees', '', '', '', report.projected_player_credit, 'Separate deduction from cash'],
-    ['', '', 'Projected Club Surplus', '', '', '', report.projected_club_surplus, 'Cash minus player credit after posted upcoming fees']
+    ['No.', 'Date', 'Particulars', 'Season', 'In', 'Out', 'Running Cash Balance', 'Current Club Balance', 'Projected Club Surplus', 'Category', 'Description'],
+    ['', '', 'Opening balances', '', '', '', report.opening, report.opening_current_club_balance, report.opening_projected_club_surplus, '', ''],
+    ...report.rows.map(r => [r.number, r.date, r.particulars, r.season, r.category === 'non_cash' ? '' : r.money_in, r.category === 'non_cash' ? '' : r.money_out, r.balance, r.current_club_balance, r.projected_club_surplus, r.category === 'non_cash' ? 'Non-cash' : 'Cash', r.description]),
+    ['', '', 'Closing balances', '', report.money_in, report.money_out, report.closing, report.current_club_balance, report.projected_club_surplus, '', '']
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
