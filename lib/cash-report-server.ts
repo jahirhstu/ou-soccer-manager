@@ -11,6 +11,6 @@ export async function loadCashReport(input: CashFilters, exportAll = false) {
     p_page: exportAll ? 1 : filters.page, p_page_size: exportAll ? null : filters.pageSize
   });
   if (error) throw new Error(error.message);
-  if (!data) throw new Error('Cash report is unavailable.');
+  if (!data || ['current_player_credit', 'projected_player_credit', 'current_club_balance', 'projected_club_surplus'].some(key => data[key] == null || !Number.isFinite(Number(data[key])))) throw new Error('The updated financial report is unavailable. Please try again after the report update is complete.');
   return { report: data as CashReport, filters, program, supabase };
 }

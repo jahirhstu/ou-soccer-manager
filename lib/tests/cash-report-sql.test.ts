@@ -7,19 +7,23 @@ beforeAll(async()=>{
   db=new PGlite();
   await db.exec(`create role anon; create role authenticated;
     create table programs(id uuid,organization_id uuid);
-    create table seasons(id uuid,program_id uuid,organization_id uuid,name text);
+    create table seasons(id uuid,program_id uuid,organization_id uuid,name text,price_per_session numeric default 13);
     create table players(id uuid,display_name text);
+    create table sessions(id uuid,season_id uuid,status text,session_date date,price_per_session numeric);
+    create table attendance(player_id uuid,session_id uuid,status text);
+    create table session_player_charges(id uuid default gen_random_uuid(),player_id uuid,session_id uuid,amount numeric,created_at timestamptz);
     create table payments(id uuid default gen_random_uuid(),season_id uuid,organization_id uuid,player_id uuid,payment_date date,amount numeric,reference_note text,created_at timestamptz default now());
     create table club_expenses(id uuid default gen_random_uuid(),season_id uuid,program_id uuid,organization_id uuid,expense_date date,amount numeric,vendor text,category text,notes text,created_at timestamptz default now());
-    create table ledger_entries(id uuid default gen_random_uuid(),season_id uuid,organization_id uuid,player_id uuid,type text,amount numeric,description text,refund_date date,created_at timestamptz default now());
+    create table ledger_entries(id uuid default gen_random_uuid(),season_id uuid,organization_id uuid,player_id uuid,type text,amount numeric,description text,refund_date date,transfer_date date,created_at timestamptz default now());
     create table club_balance_transfers(id uuid default gen_random_uuid(),source_season_id uuid,destination_season_id uuid,program_id uuid,organization_id uuid,transfer_date date,amount numeric,note text,reverses_transfer_id uuid,created_at timestamptz default now());
     create function can_manage_program_finance(uuid) returns boolean language sql as $$ select coalesce(current_setting('test.allowed',true),'yes')<>'no'; $$;
     insert into programs values('${program}','${org}');
-    insert into seasons values('${season}','${program}','${org}','Fall'),('${winter}','${program}','${org}','Winter');
+    insert into seasons values('${season}','${program}','${org}','Fall',13),('${winter}','${program}','${org}','Winter',13);
     insert into players values('${org}','Jahid');
     insert into payments(season_id,organization_id,player_id,payment_date,amount) values('${season}','${org}','${org}','2026-10-31',500),('${season}','${org}','${org}','2026-11-01',200);
     insert into club_expenses(season_id,program_id,organization_id,expense_date,amount,category) values('${season}','${program}','${org}','2026-11-02',300,'food');`);
-  await db.exec(readFileSync('supabase/migrations/119_club_cash_report.sql','utf8'));
+  await db.exec(`create function admin_dashboard_current_club_balance(uuid) returns table(current_club_balance numeric) language sql as $$ select 0::numeric; $$; create function admin_dashboard_season_finance(uuid) returns table(net_club_balance numeric) language sql as $$ select 0::numeric; $$;`);
+  await db.exec(readFileSync('supabase/migrations/120_cash_report_closing_balances.sql','utf8'));
 },30000);
 afterAll(async()=>{await db?.close();});
 async function report(selected: string|null=null,from='2026-11-01',to='2026-11-30',page=1,size: number|null=25) {
@@ -39,4 +43,44 @@ describe('cash report SQL',()=>{
   it('includes unassigned program expenses once and excludes other programs',async()=>{await changed(`insert into club_expenses(program_id,organization_id,expense_date,amount,category) values('${program}','${org}','2026-11-04',25,'food'),('${winter}','${org}','2026-11-04',999,'food');`,async()=>{expect((await report()).closing).toBe(375);expect((await report(season)).closing).toBe(375);});});
   it('keeps running balances and totals across pages and exports all rows',async()=>{await changed(`insert into payments(season_id,organization_id,payment_date,amount,created_at) select '${season}','${org}','2026-11-04',1,'2026-11-04T00:00:00Z'::timestamptz+i*interval '1 second' from generate_series(1,30) i;`,async()=>{const first=await report(null,undefined,undefined,1,10), second=await report(null,undefined,undefined,2,10),all=await report(null,undefined,undefined,1,null);expect(first.rows).toHaveLength(10);expect(second.rows[0].number).toBe(11);expect(second.rows[0].balance).toBe(first.rows[9].balance+1);expect(all.rows).toHaveLength(32);expect(all.closing).toBe(430);expect((await report(null,undefined,undefined,999,10)).page).toBe(4);});});
   it('rejects wrong seasons, invalid dates and unauthorized access',async()=>{await expect(report(org)).rejects.toThrow('Season does not belong');await expect(report(null,'2026-12-01','2026-11-01')).rejects.toThrow('valid From');await changed("set test.allowed='no'",async()=>{await expect(report()).rejects.toThrow('authorized program manager');});});
+  it('deducts current and projected player credit independently at the cutoff',async()=>{
+    await changed(`insert into sessions values('${season}','${season}','completed','2026-11-01',500),('${winter}','${season}','scheduled','2026-12-01',100);
+      insert into attendance values('${org}','${season}','played'),('${org}','${winter}','confirmed');
+      insert into session_player_charges(player_id,session_id,amount,created_at) values('${org}','${season}',500,'2026-11-01'),('${org}','${winter}',100,'2026-11-10');`,async()=>{
+      expect(await report()).toMatchObject({closing:400,current_player_credit:200,projected_player_credit:100,current_club_balance:200,projected_club_surplus:300});
+      expect(await report(null,'2026-11-01','2026-11-05')).toMatchObject({current_player_credit:200,projected_player_credit:200});
+      expect(await report(null,'2026-12-01','2026-12-02')).toMatchObject({current_player_credit:100,projected_player_credit:100});
+    });
+  });
+  it('does not net player debt or other-season debt against positive credit',async()=>{
+    await changed(`insert into ledger_entries(season_id,organization_id,player_id,type,amount,transfer_date) values('${season}','${org}','${season}','debt_transferred_in',1000,'2026-11-01'),('${winter}','${org}','${org}','debt_transferred_in',1000,'2026-11-01');`,async()=>{
+      expect(await report()).toMatchObject({current_player_credit:700,projected_player_credit:700,current_club_balance:-300,projected_club_surplus:-300});
+    });
+  });
+  it('uses effective adjustment dates and excludes noncash mirrors and waitlist fees',async()=>{
+    await changed(`insert into ledger_entries(season_id,organization_id,player_id,type,amount,transfer_date) values('${season}','${org}','${org}','credit_added',20,'2026-11-10'),('${season}','${org}','${org}','manual_adjustment',-10,'2026-12-01');
+      insert into sessions values('${season}','${season}','scheduled','2026-12-01',13);
+      insert into attendance values('${org}','${season}','waitlisted');
+      insert into session_player_charges(player_id,session_id,amount,created_at) values('${org}','${season}',13,'2026-11-01');`,async()=>{
+      expect(await report()).toMatchObject({current_player_credit:720,projected_player_credit:720});
+      expect(await report(null,'2026-11-01','2026-11-05')).toMatchObject({current_player_credit:700});
+    });
+  });
+
+  it('reproduces the investigated three-balance snapshot',async()=>{
+    await changed(`update payments set amount=3236.26 where payment_date='2026-10-31';
+      insert into sessions values('${season}','${season}','completed','2026-11-01',288.26),('${winter}','${season}','scheduled','2026-12-01',208);
+      insert into attendance values('${org}','${season}','played'),('${org}','${winter}','confirmed');
+      insert into session_player_charges(player_id,session_id,amount,created_at) values('${org}','${season}',288.26,'2026-11-01'),('${org}','${winter}',208,'2026-11-10');`,async()=>{
+      expect(await report()).toMatchObject({closing:3136.26,current_player_credit:3148,projected_player_credit:2940,current_club_balance:-11.74,projected_club_surplus:196.26});
+    });
+  });
+  it('compares today with dashboard without hiding accounting differences',async()=>{
+    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const r=await report(season,'2026-01-01',today);
+    expect(r.dashboard_current_difference).toBe(r.current_club_balance);
+    expect(r.dashboard_projected_difference).toBe(r.projected_club_surplus);
+    expect((await report()).dashboard_current_difference).toBeUndefined();
+  });
+
 });

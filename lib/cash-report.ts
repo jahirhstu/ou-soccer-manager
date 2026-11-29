@@ -1,6 +1,6 @@
 export type CashFilters = { from?: string; to?: string; season?: string; page?: string; pageSize?: string };
 export type CashRow = { id: string; number: number; date: string; particulars: string; description: string; season: string; money_in: number; money_out: number; balance: number };
-export type CashReport = { opening: number; closing: number; money_in: number; money_out: number; count: number; page: number; rows: CashRow[] };
+export type CashReport = { opening: number; closing: number; money_in: number; money_out: number; current_player_credit: number; projected_player_credit: number; current_club_balance: number; projected_club_surplus: number; dashboard_current_difference?: number; dashboard_projected_difference?: number; count: number; page: number; rows: CashRow[] };
 export function cashReportFilters(filters: CashFilters) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const from = filters.from || `${today.slice(0, 7)}-01`;
@@ -18,6 +18,10 @@ export function cashReportCsv(report: CashReport) {
     ['No.', 'Date', 'Particulars', 'Season', 'In', 'Out', 'Running Cash Balance', 'Description'],
     ['', '', 'Opening Cash Balance', '', '', '', report.opening, ''],
     ...report.rows.map(r => [r.number, r.date, r.particulars, r.season, r.money_in, r.money_out, r.balance, r.description]),
-    ['', '', 'Closing Cash Balance', '', report.money_in, report.money_out, report.closing, '']
+    ['', '', 'Closing Cash Balance', '', report.money_in, report.money_out, report.closing, ''],
+    ['', '', 'Less: unused player funds', '', '', '', report.current_player_credit, 'Excludes upcoming session charges'],
+    ['', '', 'Current Club Balance', '', '', '', report.current_club_balance, 'Cash minus unused player funds'],
+    ['', '', 'Less: player credit after posted upcoming fees', '', '', '', report.projected_player_credit, 'Separate deduction from cash'],
+    ['', '', 'Projected Club Surplus', '', '', '', report.projected_club_surplus, 'Cash minus player credit after posted upcoming fees']
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }
