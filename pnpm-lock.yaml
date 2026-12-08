@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  whatsapp-web.js@1.34.8: b31b9fc4fe47673e563ae26b83d0fe2d5cbcdd18bbddae78bad43ada93e3b0bc
+
 importers:
 
   .:
@@ -235,7 +238,7 @@ importers:
         version: 1.5.4
       whatsapp-web.js:
         specifier: 1.34.8
-        version: 1.34.8(bare-buffer@3.7.2)(typescript@5.9.3)
+        version: 1.34.8(patch_hash=b31b9fc4fe47673e563ae26b83d0fe2d5cbcdd18bbddae78bad43ada93e3b0bc)(bare-buffer@3.7.2)(typescript@5.9.3)
     devDependencies:
       '@types/node':
         specifier: ^22.10.1
@@ -11626,7 +11629,7 @@ snapshots:
 
   webidl-conversions@3.0.1: {}
 
-  whatsapp-web.js@1.34.8(bare-buffer@3.7.2)(typescript@5.9.3):
+  whatsapp-web.js@1.34.8(patch_hash=b31b9fc4fe47673e563ae26b83d0fe2d5cbcdd18bbddae78bad43ada93e3b0bc)(bare-buffer@3.7.2)(typescript@5.9.3):
     dependencies:
       fluent-ffmpeg: 2.1.3
       mime: 3.0.0

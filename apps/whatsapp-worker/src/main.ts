@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import QRCode from 'qrcode';
 import { readConfig, root, persist, log } from './config.js';
 import { WhatsAppProvider, browserDoctor } from './provider.js';
+import { ConnectionRetry } from './timing.js';
 import type { Attempt, Result } from './dispatch.js';
 import { BackgroundWorkerStep, WorkerOperationError, processingError } from './operations.js';
 import { ExecutionPlanner, WorkerActivity, startCoordination, GROUP_INTERVAL_MS, type WorkerMode, type CoordinationPacket } from './coordination.js';
@@ -40,6 +41,7 @@ const alerts=new WorkerAlerts({save:states=>persist(alertFile,states),send:async
   if(!response.ok)throw new Error('Alert report unavailable');return response.json();
 }},existsSync(alertFile)?JSON.parse(readFileSync(alertFile,'utf8')) as AlertState[]:[]);
 let connectionStarted=0;
+const connectionRetry=new ConnectionRetry();
 
 async function request<T=any>(procedure:string,operation:string,data:unknown):Promise<T>{
   const args={p_worker_id:config.worker_id,p_token:config.token,p_instance_id:instance,...(procedure==='message_worker'?{p_operation:operation}:{}),p_data:data};
@@ -57,10 +59,15 @@ const rpc=<T=any>(operation:string,data:unknown={})=>request<T>('message_worker'
 const provider=new WhatsAppProvider(config);provider.onDiagnostic=(event,fields)=>{
   log(event,fields);
   if(event==='whatsapp_initializing')connectionStarted=Date.now();
-  if(event==='whatsapp_ready'){connectionStarted=0;alerts.update('connection',false);}
-  if(['whatsapp_disconnected','whatsapp_auth_failure','whatsapp_initialization_failed'].includes(event))alerts.update('connection',true);
+  if(event==='whatsapp_ready'){connectionStarted=0;connectionRetry.ready();alerts.update('connection',false);}
+  if(['whatsapp_disconnected','whatsapp_auth_failure','whatsapp_initialization_failed'].includes(event)){
+    alerts.update('connection',true);
+    if(event!=='whatsapp_auth_failure')connectionRetry.failed(Date.now());
+    // Report the failure before a short retry can hide it between regular check-ins.
+    void coordination.run();
+  }
 };
-let compatible=false,stopping=false,ownsLease=false,nextGroups=0,nextReconnect=0,reconnectDelay=1000,groupHash='';
+let compatible=false,stopping=false,ownsLease=false,nextGroups=0,groupHash='';
 let configRevision:string|undefined,workRevision:string|undefined,executions:Attempt[]=[],automaticEnabled=false;
 const failures=new Map<string,number>();
 function processingFailed(step:string,error:unknown){
@@ -146,7 +153,7 @@ server.on('error',()=>{log('pairing_port_unavailable');alerts.update('pairing_po
 async function shutdown(){
   if(stopping)return;stopping=true;queue.stop();server.close();
   await coordination.stop();queue.stop();
-  await provider.client.destroy().catch(()=>{});
+  await provider.suspend().catch(()=>{});
   if(ownsLease)await request('message_worker_coordinate','release',{release:true}).catch(()=>{});
   await alerts.flush();
   persist(join(root,'rpc-metrics.json'),metrics.snapshot());
@@ -178,10 +185,9 @@ async function main(){
       }
       await coordination.run();
     }
-    if(mode==='active'&&provider.state==='disconnected'&&now>=nextReconnect){nextReconnect=now+reconnectDelay;reconnectDelay=Math.min(reconnectDelay*2,60000);void provider.reconnect();}
+    if(mode==='active'&&provider.state==='disconnected'&&connectionRetry.take(now)){void provider.reconnect().catch(error=>{processingFailed('connection',error);connectionRetry.failed(Date.now());});}
     const ready=provider.state==='ready';
     if(ready&&!wasReady){nextGroups=0;}wasReady=ready;
-    if(ready)reconnectDelay=1000;
     if(mode==='active'&&ready&&now>=nextGroups){nextGroups=now+GROUP_INTERVAL_MS;groupSync.start({name:'group_sync',run:async()=>{
       const groups=(await provider.groups()).sort((a,b)=>a.id.localeCompare(b.id));
       if(mode!=='active')return;

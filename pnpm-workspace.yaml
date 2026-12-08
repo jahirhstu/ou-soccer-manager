@@ -6,3 +6,5 @@ allowBuilds:
   esbuild: true
   unrs-resolver: true
   puppeteer: false
+patchedDependencies:
+  whatsapp-web.js@1.34.8: patches/whatsapp-web.js@1.34.8.patch

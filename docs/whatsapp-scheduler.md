@@ -423,7 +423,7 @@ On your phone:
 3. Choose **Link a device**, unlock if asked, and scan the QR displayed on the Mac.
 4. Wait for the local page to show `ready`.
 
-The page refreshes every five seconds. If it shows `starting` or no code, let it refresh. On slower first-time loads, WhatsApp initialization can take up to two minutes after the browser starts. A clean restart releases its lease; after a crash, a replacement can wait up to 65 minutes after an idle crash, or ninety seconds after an active crash, for the old lease to expire (thirty seconds for a legacy worker). If initialization fails, the local page shows a connection issue and `events.log` records a safe diagnostic category such as `initialization_timeout`; QR contents and session data are not logged. Its local access link expires ten minutes after worker startup. To renew it, run these commands separately, wait for the worker to start, and scan again:
+The page refreshes every five seconds. If it shows `starting` or no code, let it refresh. On slower first-time loads, WhatsApp initialization can take up to two minutes after the browser starts. A clean restart releases its lease; after a crash, a replacement can wait up to 65 minutes after an idle crash, or ninety seconds after an active crash, for the old lease to expire (thirty seconds for a legacy worker). Startup has a 150-second overall deadline in addition to the two-minute authentication timeout. Failed attempts remain disconnected during a retry delay that increases from one second to sixty seconds, measured after each failure. Failures also request an immediate dashboard check-in. The last safe error remains on the local page during retries and clears when a QR code or ready connection is available. If initialization fails, the local page shows a connection issue and `events.log` records a safe diagnostic category such as `initialization_timeout`; QR contents and session data are not logged. Its local access link expires ten minutes after worker startup. To renew it, run these commands separately, wait for the worker to start, and scan again:
 
 ```sh
 npx --yes pnpm@11.9.0 whatsapp restart
@@ -777,3 +777,9 @@ This guide documents setup; rewriting it does not apply migrations, deploy the w
 ## Failure and recovery email alerts
 
 Organization admins can configure an alert recipient in **Connections & History → Worker email alerts**. Alerts remain disabled until sender setup and a successful test email. See [email alert setup and operation](whatsapp-email-alerts.md) for migration 113, Resend verification, Edge Function secrets, independent Cron monitoring, and rollout verification.
+
+### WhatsApp login compatibility patch
+
+The latest published `whatsapp-web.js` release is currently 1.34.8. This workspace applies the official upstream fix [38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2](https://github.com/wwebjs/whatsapp-web.js/commit/38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2) through pnpm's `patchedDependencies`. WhatsApp's new `/login` page exposes connection state through `WAWebBackendEventBus`; the old `WAWebSocketModel` is absent there, causing unpatched workers to time out before reporting an already-visible QR code. The patch updates startup, login events, connection-state checks, logout, and reconnect handling without clearing LocalAuth.
+
+Use the workspace pnpm install so the committed patch is applied, then rebuild and restart the worker. A browser page waiting for pairing will now report `qr_required`; scan with the phone if needed. Do not delete session files to address this compatibility error. Remove the patch only when moving to a published release that includes this fix and after running the library compatibility tests.
