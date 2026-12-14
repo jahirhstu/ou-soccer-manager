@@ -83,14 +83,18 @@ type SessionPerformanceRow = {
   final_rating: number | string | null;
 };
 
+type NominationAward = { category: string; player_id: string; player_name: string; nominations: number | string };
+
 export default async function PublicSessionSummaryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createSupabaseServerClient();
   const tenantSlug = await getRequestTenantSlug();
   const programSlug = await getRequestProgramSlug();
-  const [{ data, error }, { data: performanceData, error: performanceError }, profile] = await Promise.all([
+  const [{ data, error }, { data: performanceData, error: performanceError }, { data: nominationData, error: nominationError }, profile] = await Promise.all([
     supabase.rpc("scoped_public_session_detail", { p_organization_slug: tenantSlug, p_program_slug: programSlug || null, p_session_id: id }),
     supabase.rpc("scoped_public_session_performance", { p_organization_slug: tenantSlug, p_program_slug: programSlug || null, p_session_id: id }),
+    supabase.rpc("scoped_public_session_nomination_awards", { p_organization_slug: tenantSlug, p_program_slug: programSlug || null, p_session_id: id })
+      .then((result) => result, () => ({ data: null, error: { message: "Awards unavailable" } })),
     getCurrentProfile()
   ]);
   const showReturnLink = hasPermission(profile?.role, "manage_attendance");
@@ -114,7 +118,8 @@ export default async function PublicSessionSummaryPage({ params }: { params: Pro
   const assistRows = aggregatePlayers(goals.filter((goal) => goal.assistName), "assistName");
   const contributions = mergePlayerContributions(scorerRows, assistRows);
   const sessionPerformance = Array.isArray(performanceData) ? performanceData as SessionPerformanceRow[] : [];
-  const topPlayers = buildTopPlayers(scorerRows[0], assistRows[0], sessionPerformance);
+  const nominationAwards = !nominationError && Array.isArray(nominationData) ? nominationData as NominationAward[] : null;
+  const topPlayers = buildTopPlayers(scorerRows[0], assistRows[0], sessionPerformance, nominationAwards);
   const totalGoals = goals.reduce((total, goal) => total + numberValue(goal.goalCount || 1), 0);
   const sessionLabel = session?.name ?? session?.sessionDate ?? "Session";
   const shareSession = { name: sessionLabel, date: session?.sessionDate, location: session?.playgroundName || session?.location };
@@ -256,12 +261,21 @@ export default async function PublicSessionSummaryPage({ params }: { params: Pro
   );
 }
 
-function buildTopPlayers(scorer: PlayerTotal | undefined, assist: PlayerTotal | undefined, performance: SessionPerformanceRow[]): ShareTopPlayer[] {
+function buildTopPlayers(scorer: PlayerTotal | undefined, assist: PlayerTotal | undefined, performance: SessionPerformanceRow[], awards: NominationAward[] | null): ShareTopPlayer[] {
   const positions = ["midfielder", "defender", "goalkeeper"] as const;
   return [
     { label: "Top Scorer", playerName: scorer?.playerName ?? "-", metric: scorer ? `${scorer.total} goals` : "" },
     { label: "Top Assist", playerName: assist?.playerName ?? "-", metric: assist ? `${assist.total} assists` : "" },
     ...positions.map((position) => {
+      const label = `Top ${capitalize(position)}`;
+      if (!awards) return { label, playerName: "Awards unavailable", metric: "" };
+      const winners = awards.filter((award) => award.category === position)
+        .sort((left, right) => left.player_name.localeCompare(right.player_name) || left.player_id.localeCompare(right.player_id));
+      if (winners.length) return {
+        label,
+        playerName: winners.map((winner) => winner.player_name).join(" · "),
+        metric: `${winners[0].nominations} ${Number(winners[0].nominations) === 1 ? "nomination" : "nominations"}${winners.length > 1 ? " each · Tied" : ""}`
+      };
       const leader = performance.find((row) => row.positions?.includes(position));
       return {
         label: `Top ${capitalize(position)}`,
@@ -279,7 +293,7 @@ function capitalize(value: string) {
 function TopPlayerCard({ player }: { player: ShareTopPlayer }) {
   return <article className="rounded-md border border-line bg-white p-3">
     <h3 className="text-xs font-semibold text-slate-500">{player.label}</h3>
-    <p className="mt-1 truncate text-sm font-semibold text-ink" title={player.playerName}>{player.playerName}</p>
+    <p className="mt-1 break-words text-sm font-semibold text-ink" title={player.playerName}>{player.playerName}</p>
     {player.metric ? <p className="mt-1 text-xs text-pitch">{player.metric}</p> : null}
   </article>;
 }

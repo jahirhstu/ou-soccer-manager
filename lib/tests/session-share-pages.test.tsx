@@ -25,6 +25,7 @@ beforeEach(() => {
   mocks.profile.mockResolvedValue({ role: "admin" });
   mocks.rpc.mockImplementation(async (name: string) => name === "scoped_public_session_performance"
     ? { data: performanceRows, error: null }
+    : name === "scoped_public_session_nomination_awards" ? { data: [], error: null }
     : { data: detail, error: null });
 });
 
@@ -132,4 +133,51 @@ describe("public session nomination link", () => {
     const html = renderToStaticMarkup(await PublicSessionDetailPage({ params: Promise.resolve({ id: "session" }) }));
     expect(html).not.toContain(">Nomination</a>");
   });
+});
+
+
+describe("nomination priority in public awards", () => {
+  function withAwards(awards: unknown[], error: unknown = null) {
+    mocks.rpc.mockImplementation(async (name: string) => name === "scoped_public_session_performance"
+      ? { data: performanceRows, error: null }
+      : name === "scoped_public_session_nomination_awards" ? { data: awards, error }
+      : { data: detail, error: null });
+  }
+  it("prefers Romi's defender nominations over his midfielder position and defender ratings", async () => {
+    withAwards([{ category: "defender", player_id: "romi", player_name: "Romi", nominations: 3 }]);
+    const html = renderToStaticMarkup(await SummaryPage({ params: Promise.resolve({ id: "session" }) }));
+    expect(html.match(/>Romi</g)).toHaveLength(2); // Live card and standings share image.
+    expect(html.match(/3 nominations/g)).toHaveLength(2);
+    expect(html).not.toContain("28.00 rating");
+    expect(html).toContain("32.50 rating"); // Midfielder category still falls back independently.
+    expect(mocks.rpc).toHaveBeenCalledWith("scoped_public_session_nomination_awards", {
+      p_organization_slug: "ou-soccer", p_program_slug: "football", p_session_id: "session"
+    });
+  });
+  it("shows all tied winners alphabetically in both outputs", async () => {
+    withAwards([
+      { category: "defender", player_id: "r", player_name: "Romi", nominations: 3 },
+      { category: "defender", player_id: "h", player_name: "Habib", nominations: 3 }
+    ]);
+    const html = renderToStaticMarkup(await SummaryPage({ params: Promise.resolve({ id: "session" }) }));
+    expect(html.match(/>Habib · Romi</g)).toHaveLength(2);
+    expect(html.match(/3 nominations each · Tied/g)).toHaveLength(2);
+  });
+  it("does not present rating fallbacks when nomination loading fails", async () => {
+    withAwards([], { message: "unavailable" });
+    const html = renderToStaticMarkup(await SummaryPage({ params: Promise.resolve({ id: "session" }) }));
+    expect(html).toContain("Awards unavailable");
+    expect(html).not.toContain("28.00 rating");
+    expect(html).toContain("Scorer");
+  });
+});
+
+it("keeps the summary available when the nomination awards request rejects", async () => {
+  mocks.rpc.mockImplementation((name: string) => name === "scoped_public_session_nomination_awards"
+    ? Promise.reject(new Error("network"))
+    : Promise.resolve({ data: name === "scoped_public_session_performance" ? performanceRows : detail, error: null }));
+  const html = renderToStaticMarkup(await SummaryPage({ params: Promise.resolve({ id: "session" }) }));
+  expect(html).toContain("Awards unavailable");
+  expect(html).toContain("Scorer");
+  expect(html).not.toContain("28.00 rating");
 });

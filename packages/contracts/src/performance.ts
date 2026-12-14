@@ -31,6 +31,7 @@ export type SeasonPerformanceRow = { player_id: string; player_name: string; pos
 
 export const nominationCategories = ["goalkeeper", "defender", "midfielder"] as const;
 export type NominationCategory = typeof nominationCategories[number];
+export type NominationSubmission = { category: NominationCategory; player_id: string };
 export type NominationSelection = { category: string; player_id: string };
 
 export function nomineeSelectedInAnotherCategory(

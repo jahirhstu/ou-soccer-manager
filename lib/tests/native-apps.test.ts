@@ -652,3 +652,154 @@ it("records expenses once and requires a matching season", async () => {
     await expect(q("select mobile_record_finance($1,'expense',$2,$3)", [soccer, demoId("native-no-season"), { ...data, seasonId: null }])).rejects.toThrow("Choose a season");
   });
 });
+
+for (const count of [1, 2, 3]) it(`atomically submits ${count} nomination categories`, async () => {
+  await asUser("owner", async () => {
+    const f = await performanceFixture();
+    await db.exec("reset role");
+    await q("delete from program_members where program_id=$1 and profile_id is null", [soccer]);
+    await q("update program_members set player_id=null where program_id=$1", [soccer]);
+    await q("update program_members set player_id=$2 where profile_id=$1 and program_id=$3", [ids.owner, f.players[0].id, soccer]);
+    await db.exec("set local role authenticated");
+    const ballot = ["goalkeeper", "defender", "midfielder"].slice(0, count).map((category, i) => ({ category, player_id: f.players[i + 1].id }));
+    await q("select submit_session_performance_nominations($1,$2)", [f.sessionId, JSON.stringify(ballot)]);
+    const [{ result }] = await q("select session_performance($1) result", [f.sessionId]);
+    expect(result.nominations).toHaveLength(count);
+    for (const vote of ballot) expect(result.nominations).toContainEqual(vote);
+  });
+});
+
+it("rolls back votes and audit entries when a later nomination is invalid", async () => {
+  await asUser("owner", async () => {
+    const f = await performanceFixture();
+    await db.exec("reset role");
+    await q("delete from program_members where program_id=$1 and profile_id is null", [soccer]);
+    await q("update program_members set player_id=null where program_id=$1", [soccer]);
+    await q("update program_members set player_id=$2 where profile_id=$1 and program_id=$3", [ids.owner, f.players[0].id, soccer]);
+    await db.exec("set local role authenticated");
+    await db.exec("savepoint batch_failure");
+    await expect(q("select submit_session_performance_nominations($1,$2)", [f.sessionId, JSON.stringify([
+      { category: "goalkeeper", player_id: f.players[1].id },
+      { category: "defender", player_id: f.players[0].id }
+    ])])).rejects.toThrow("cannot nominate yourself");
+    await db.exec("rollback to savepoint batch_failure");
+    const [{ result }] = await q("select session_performance($1) result", [f.sessionId]);
+    expect(result.nominations).toHaveLength(0);
+    await db.exec("reset role");
+    const [{ count }] = await q("select count(*)::int count from performance_changes where session_id=$1 and action='player_nomination'", [f.sessionId]);
+    expect(count).toBe(0);
+  });
+});
+
+it("rejects malformed batches and grants batch execution only to authenticated users", async () => {
+  await asUser("owner", async () => {
+    for (const ballot of [null, {}, [], [{ category: "forward", player_id: soccer }], [{ category: "defender", player_id: "bad" }],
+      [{ category: "defender", player_id: soccer }, { category: "defender", player_id: season }],
+      [{ category: "defender", player_id: soccer }, { category: "goalkeeper", player_id: soccer }]]) {
+      await db.exec("savepoint malformed_batch");
+      await expect(q("select submit_session_performance_nominations($1,$2)", [soccer, JSON.stringify(ballot)])).rejects.toThrow();
+      await db.exec("rollback to savepoint malformed_batch");
+    }
+    const [rights] = await q("select has_function_privilege('anon','submit_session_performance_nominations(uuid,jsonb)','execute') anon, has_function_privilege('authenticated','submit_session_performance_nominations(uuid,jsonb)','execute') authenticated");
+    expect(rights).toEqual({ anon: false, authenticated: true });
+  });
+});
+
+it("preserves voting restrictions and recorded votes for batch submissions", async () => {
+  await asUser("owner", async () => {
+    const f = await performanceFixture();
+    await db.exec("reset role");
+    await q("delete from program_members where program_id=$1 and profile_id is null", [soccer]);
+    await q("update program_members set player_id=null where program_id=$1", [soccer]);
+    await q("update program_members set player_id=$2 where profile_id=$1 and program_id=$3", [ids.owner, f.players[0].id, soccer]);
+    await db.exec("set local role authenticated");
+    const ballot = [{ category: "defender", player_id: f.players[2].id }];
+    async function rejected(setup: () => Promise<unknown>, expected: string, votes = ballot) {
+      await db.exec("savepoint restricted_batch");
+      await setup();
+      await expect(q("select submit_session_performance_nominations($1,$2)", [f.sessionId, JSON.stringify(votes)])).rejects.toThrow(expected);
+      await db.exec("rollback to savepoint restricted_batch");
+    }
+    await rejected(() => q("update sessions set status='completed' where id=$1", [f.sessionId]), "read-only");
+    await rejected(() => q("select close_performance_voting($1,true)", [f.sessionId]), "closed");
+    await rejected(() => q("update session_matches set result_status='scheduled' where session_id=$1", [f.sessionId]), "marked played");
+    await rejected(() => q("select set_config('request.jwt.claim.sub',$1,true)", [demoId("unauthorized-batch")]), "Program access required");
+    await q("select submit_session_performance_nomination($1,'defender',$2)", [f.sessionId, f.players[2].id]);
+    // An earlier valid entry must also roll back if a later entry conflicts with an existing vote.
+    await rejected(async () => {}, "already nominated", [
+      { category: "goalkeeper", player_id: f.players[1].id },
+      { category: "defender", player_id: f.players[3].id }
+    ]);
+    await rejected(async () => {}, "another category", [{ category: "goalkeeper", player_id: f.players[2].id }]);
+    const [{ result }] = await q("select session_performance($1) result", [f.sessionId]);
+    expect(result.nominations).toEqual(ballot);
+  });
+});
+
+it("publishes nomination winners and ties independently of positions with public scope checks", async () => {
+  await asUser("owner", async () => {
+    const f = await performanceFixture();
+    await db.exec("reset role");
+    await q("delete from program_members where program_id=$1 and profile_id is null", [soccer]);
+    await q("update program_members set player_id=null where program_id=$1", [soccer]);
+    const voters = ["owner", "captain", "member", "soccer-manager"] as const;
+    for (const [index, key] of voters.entries())
+      await q("update program_members set player_id=$2 where profile_id=$1 and program_id=$3", [ids[key], f.players[index].id, soccer]);
+    const romi = f.players[10].id, habib = f.players[8].id;
+    await q("update players set display_name='Romi',preferred_position='midfielder' where id=$1", [romi]);
+    await q("update players set display_name='Habib',preferred_position='defender' where id=$1", [habib]);
+    const before = await q("select player_id,positions,match_points from session_performance_results where session_id=$1 order by player_id", [f.sessionId]);
+    for (const key of voters.slice(0, 2)) {
+      await q("select set_config('request.jwt.claim.sub',$1,true)", [ids[key]]);
+      await q("select submit_session_performance_nomination($1,'defender',$2)", [f.sessionId, romi]);
+    }
+    // A stored vote whose voter-player link is invalid must not count.
+    await q("insert into session_performance_nominations(session_id,voter_id,voter_player_id,category,player_id) values($1,$2,$3,'defender',$4)",
+      [f.sessionId, ids.member, f.players[4].id, habib]);
+    await db.exec("set local role anon");
+    const awardQuery = "select * from scoped_public_session_nomination_awards($1,$2,$3)";
+    const winners = await q(awardQuery, ["northstar-demo", "soccer", f.sessionId]);
+    expect(winners).toHaveLength(1);
+    expect(winners[0]).toMatchObject({ category: "defender", player_id: romi, player_name: "Romi" });
+    expect(Number(winners[0].nominations)).toBe(2);
+    expect(Object.keys(winners[0]).sort()).toEqual(["category", "nominations", "player_id", "player_name"]);
+    expect(await q(awardQuery, ["riverside-demo", "soccer", f.sessionId])).toEqual([]);
+    expect(await q(awardQuery, ["northstar-demo", "basketball", f.sessionId])).toEqual([]);
+    await db.exec("reset role");
+    for (const key of voters.slice(2)) {
+      await q("select set_config('request.jwt.claim.sub',$1,true)", [ids[key]]);
+      await q("select submit_session_performance_nomination($1,'defender',$2)", [f.sessionId, habib]);
+    }
+    const ties = await q(awardQuery, ["northstar-demo", "soccer", f.sessionId]);
+    expect(ties.map(row => row.player_name)).toEqual(["Habib", "Romi"]);
+    expect(ties.map(row => Number(row.nominations))).toEqual([2, 2]);
+    const after = await q("select player_id,positions,match_points from session_performance_results where session_id=$1 order by player_id", [f.sessionId]);
+    expect(after).toEqual(before);
+    await q("update program_modules set enabled=false where program_id=$1 and module_key='public_reports'", [soccer]);
+    await db.exec("set local role anon");
+    expect(await q(awardQuery, ["northstar-demo", "soccer", f.sessionId])).toEqual([]);
+    await db.exec("reset role");
+    await q("update program_modules set enabled=true where program_id=$1 and module_key='public_reports'", [soccer]);
+    await q("update organizations set public_reports_enabled=false where id=(select organization_id from sessions where id=$1)", [f.sessionId]);
+    await db.exec("set local role anon");
+    expect(await q(awardQuery, ["northstar-demo", "soccer", f.sessionId])).toEqual([]);
+  });
+});
+
+it("includes compatible historical captain votes in public nomination awards", async () => {
+  await asUser("owner", async () => {
+    const f = await performanceFixture();
+    await db.exec("reset role");
+    await q("delete from program_members where program_id=$1 and profile_id is null", [soccer]);
+    await q("update program_members set player_id=null where program_id=$1", [soccer]);
+    await q("update program_members set player_id=$2 where profile_id=$1 and program_id=$3", [ids.owner, f.players[0].id, soccer]);
+    await q("update sessions set status='completed' where id=$1", [f.sessionId]);
+    await q("insert into captain_performance_votes(session_id,captain_team_id,category,player_id,voter_id) values($1,$2,'defender',$3,$4)",
+      [f.sessionId, f.teams[0], f.players[8].id, ids.owner]);
+    await db.exec("set local role anon");
+    const awards = await q("select * from scoped_public_session_nomination_awards('northstar-demo','soccer',$1)", [f.sessionId]);
+    expect(awards).toHaveLength(1);
+    expect(awards[0].player_id).toBe(f.players[8].id);
+    expect(Number(awards[0].nominations)).toBe(1);
+  });
+});

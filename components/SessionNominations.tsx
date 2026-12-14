@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { updatePerformance } from "@/lib/actions/performance";
+import { submitPerformanceNominations, updatePerformance } from "@/lib/actions/performance";
 import {
   nomineeSelectedInAnotherCategory,
   nominationCategories,
@@ -42,25 +42,26 @@ export function SessionNominations({ data }: { data: PerformanceData }) {
 
   const submitNominations = () => start(async () => {
     setMessage("");
-    const pendingCategories = nominationCategories.filter((category) => selected[category]);
-    let saved = 0;
-    for (const category of pendingCategories) {
-      const playerId = selected[category];
-      try {
-        const response = await updatePerformance(data.session.id, "nomination", { category, playerId });
-        if (response.error) {
-          setMessage(response.error);
-          break;
-        }
-        saved += 1;
-        setSelected((previous) => ({ ...previous, [category]: "" }));
-      } catch (error) {
-        setMessage(error instanceof Error ? error.message : "Could not save. Please retry.");
-        break;
+    const nominations = nominationCategories
+      .filter((category) => selected[category] && !completedCategories.has(category))
+      .map((category) => ({ category, player_id: selected[category] }));
+    if (!nominations.length) return;
+    let saved = false;
+    try {
+      const response = await submitPerformanceNominations(data.session.id, nominations);
+      if (response.error) {
+        setMessage(response.error);
+        return;
       }
+      saved = true;
+      setSelected({ goalkeeper: "", defender: "", midfielder: "" });
+      setMessage(response.warning ?? "Nominations saved.");
+      router.refresh();
+    } catch {
+      setMessage(saved
+        ? "Nominations saved. Reload to see your recorded votes."
+        : "Could not confirm the save. Reload to check your recorded nominations before retrying.");
     }
-    if (saved > 0) router.refresh();
-    if (saved > 0 && saved === pendingCategories.length) setMessage("Nominations saved.");
   });
 
   return <div className="grid gap-5">

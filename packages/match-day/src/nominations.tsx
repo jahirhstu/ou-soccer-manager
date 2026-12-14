@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert, Switch, Text, View } from "react-native";
-import { accountLoadError, nomineeSelectedInAnotherCategory, nominationCategories, type NominationCategory, type PerformanceData } from "@ou/contracts";
+import { accountLoadError, nomineeSelectedInAnotherCategory, nominationCategories, type NominationCategory, type NominationSubmission, type PerformanceData } from "@ou/contracts";
 import { useMobile } from "@ou/mobile-core";
 import { Button, Choices, Row, Section, styles } from "@ou/mobile-ui";
 
@@ -11,7 +11,7 @@ export function SessionNominations({
 }: {
   data: PerformanceData;
   sessionId: string;
-  onSaved(): void;
+  onSaved(): void | Promise<void>;
 }) {
   const { client } = useMobile();
   const [selected, setSelected] = useState<Partial<Record<NominationCategory, string>>>({});
@@ -30,24 +30,26 @@ export function SessionNominations({
     if (busy || !pendingCategories.length) return;
     setBusy(true);
     setMessage("");
-    let saved = 0;
+    const nominations: NominationSubmission[] = pendingCategories.map(category => ({ category, player_id: selected[category]! }));
+    let saved = false;
     try {
-      for (const category of pendingCategories) {
-        const result = await client.rpc("submit_session_performance_nomination", {
-          p_session_id: sessionId,
-          p_category: category,
-          p_player_id: selected[category]
-        });
-        if (result.error) throw result.error;
-        saved += 1;
-        setSelected(current => ({ ...current, [category]: "" }));
-      }
+      const result = await client.rpc("submit_session_performance_nominations", {
+        p_session_id: sessionId,
+        p_nominations: nominations
+      });
+      if (result.error) throw result.error;
+      saved = true;
+      setSelected({});
       Alert.alert("Nominations saved");
     } catch (cause) {
-      setMessage(accountLoadError(cause));
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+      setMessage(code ? accountLoadError(cause) : "Could not confirm the save. Reload to check your recorded nominations before retrying.");
     } finally {
+      if (saved) {
+        try { await onSaved(); }
+        catch { setMessage("Nominations saved. Reload to see your recorded votes."); }
+      }
       setBusy(false);
-      if (saved) onSaved();
     }
   }
 

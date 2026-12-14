@@ -5,6 +5,7 @@ import { hasPermission } from "../permissions";
 import { createSupabaseServerClient, getCurrentProfile } from "../supabase/server";
 import { requireEnabledProgramModule } from "../program-access";
 import { revalidatePerformanceViews } from "../performance-cache";
+import type { NominationSubmission } from "../../packages/contracts/src/performance";
 
 function percentValue(value: FormDataEntryValue | null) {
   if (value == null || value === "") return null;
@@ -99,5 +100,32 @@ export async function updatePerformance(sessionId: string, operation: "nominatio
   const { error } = await db.rpc(request.name, request.args);
   if (error) return { error: error.message };
   revalidatePerformanceViews(sessionId);
+  return { success: true };
+}
+
+export async function submitPerformanceNominations(
+  sessionId: string,
+  nominations: NominationSubmission[]
+): Promise<{ success?: true; error?: string; warning?: string }> {
+  try {
+    const db = await createSupabaseServerClient();
+    const { error } = await db.rpc("submit_session_performance_nominations", {
+      p_session_id: sessionId,
+      p_nominations: nominations
+    });
+    if (error) {
+      if (error.code !== "P0001") console.error("Nomination batch failed", { sessionId, stage: "save", code: error.code });
+      return { error: error.code ? error.message : "Could not confirm the save. Reload to check your recorded nominations before retrying." };
+    }
+  } catch {
+    console.error("Nomination batch failed", { sessionId, stage: "save" });
+    return { error: "Could not confirm the save. Reload to check your recorded nominations before retrying." };
+  }
+  try {
+    revalidatePerformanceViews(sessionId);
+  } catch {
+    console.error("Nomination refresh failed", { sessionId, stage: "revalidate" });
+    return { success: true, warning: "Nominations saved. Reload to see your recorded votes." };
+  }
   return { success: true };
 }
