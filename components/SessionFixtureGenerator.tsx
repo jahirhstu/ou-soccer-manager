@@ -173,17 +173,17 @@ export function SessionFixtureGenerator({
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="grid gap-1 text-sm font-medium">
+        <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="grid min-w-0 gap-1 text-xs font-semibold uppercase text-slate-500">
             Game start time
             <input
-              className="input"
+              className="input h-10 min-w-0 w-full max-w-full px-2 text-sm normal-case"
+              aria-describedby="fixture-start-time-help"
               type="time"
               disabled={locked}
               value={gameStartTime}
               onChange={(event) => setGameStartTime(event.target.value)}
             />
-            <span className="text-xs font-normal text-slate-500">Sets the first game’s start when generating or reordering.</span>
           </label>
           <TeamSelect label="Avoid first game" onChange={setAvoidFirstTeamId} optionalLabel="No preference" teams={teams} value={avoidFirstTeamId} />
           <NumberInput label="Repeats" min={1} onChange={setRepeatMatchups} value={repeatMatchups} />
@@ -193,6 +193,10 @@ export function SessionFixtureGenerator({
           <NumberInput label="First games min" min={1} onChange={setFirstSegmentMinutes} value={firstSegmentMinutes} />
           <NumberInput label="Later games min" min={1} onChange={setSecondSegmentMinutes} value={secondSegmentMinutes} />
         </div>
+
+        <p id="fixture-start-time-help" className="text-xs text-slate-500">
+          Game start time sets the first game’s start when generating or reordering.
+        </p>
 
         <TeamCheckboxGroup
           label="Preferred back-to-back teams"
@@ -342,7 +346,7 @@ function TeamSelect({ label, onChange, optionalLabel, teams, value }: { label: s
   return (
     <label className="grid min-w-0 gap-1 text-xs font-semibold uppercase text-slate-500">
       {label}
-      <select className="input min-h-9 w-full px-2 text-sm" onChange={(event) => onChange(event.target.value)} value={value}>
+      <select className="input h-10 min-w-0 w-full max-w-full px-2 text-sm" onChange={(event) => onChange(event.target.value)} value={value}>
         <option value="">{optionalLabel}</option>
         {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
       </select>
@@ -397,7 +401,7 @@ function NumberInput({ label, min, onChange, value }: { label: string; min: numb
   return (
     <label className="grid min-w-0 gap-1 text-xs font-semibold uppercase text-slate-500">
       {label}
-      <input className="input min-h-9 w-full px-2 text-sm" min={min} onChange={(event) => onChange(Number(event.target.value))} type="number" value={value} />
+      <input className="input h-10 min-w-0 w-full max-w-full px-2 text-sm" min={min} onChange={(event) => onChange(Number(event.target.value))} type="number" value={value} />
     </label>
   );
 }
