@@ -48,8 +48,11 @@ export function SessionFixtureGenerator({
   const [avoidFirstTeamId, setAvoidFirstTeamId] = useState("");
   const [backToBackTeamIds, setBackToBackTeamIds] = useState<string[]>([]);
   const [repeatMatchups, setRepeatMatchups] = useState(teams.length === 2 ? 3 : 2);
-  const [breakAfterGames, setBreakAfterGames] = useState(3);
-  const [breakLengthMinutes, setBreakLengthMinutes] = useState(10);
+  const [breakAfterGames, setBreakAfterGames] = useState(0);
+  const [breakLengthMinutes, setBreakLengthMinutes] = useState(0);
+  const [gameStartTime, setGameStartTime] = useState(() =>
+    (renumberGames(existingGames)[0]?.scheduledStartTime || sessionStartTime || "").slice(0, 5)
+  );
   const [firstSegmentMinutes, setFirstSegmentMinutes] = useState(15);
   const [secondSegmentMinutes, setSecondSegmentMinutes] = useState(18);
   const [transitionMinutes, setTransitionMinutes] = useState(2);
@@ -58,6 +61,7 @@ export function SessionFixtureGenerator({
   const teamsById = useMemo(() => new Map(teams.map((team) => [team.id, team.name])), [teams]);
   const backToBackSummary = useMemo(() => summarizeBackToBack(games, teamsById), [games, teamsById]);
   const locked = readOnly || hasPlayedMatches;
+  const overrunMinutes = fixtureOverrunMinutes(games, sessionStartTime, sessionEndTime);
   const payload = renumberGames(games).map((game, index) => ({
     matchNumber: index + 1,
     displayOrder: index + 1,
@@ -97,7 +101,7 @@ export function SessionFixtureGenerator({
         firstSegmentMinutes: Math.max(1, Number(firstSegmentMinutes) || 1),
         secondSegmentMinutes: Math.max(1, Number(secondSegmentMinutes) || 1),
         transitionMinutes: Math.max(0, Number(transitionMinutes) || 0),
-        sessionStartTime
+        sessionStartTime: gameStartTime
       }
     );
     setGames(timedGames);
@@ -122,7 +126,7 @@ export function SessionFixtureGenerator({
       firstSegmentMinutes: Math.max(1, Number(firstSegmentMinutes) || 1),
       secondSegmentMinutes: Math.max(1, Number(secondSegmentMinutes) || 1),
       transitionMinutes: Math.max(0, Number(transitionMinutes) || 0),
-      sessionStartTime
+      sessionStartTime: gameStartTime
     });
   }
 
@@ -170,6 +174,17 @@ export function SessionFixtureGenerator({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="grid gap-1 text-sm font-medium">
+            Game start time
+            <input
+              className="input"
+              type="time"
+              disabled={locked}
+              value={gameStartTime}
+              onChange={(event) => setGameStartTime(event.target.value)}
+            />
+            <span className="text-xs font-normal text-slate-500">Sets the first game’s start when generating or reordering.</span>
+          </label>
           <TeamSelect label="Avoid first game" onChange={setAvoidFirstTeamId} optionalLabel="No preference" teams={teams} value={avoidFirstTeamId} />
           <NumberInput label="Repeats" min={1} onChange={setRepeatMatchups} value={repeatMatchups} />
           <NumberInput label="Break after" min={0} onChange={setBreakAfterGames} value={breakAfterGames} />
@@ -210,6 +225,12 @@ export function SessionFixtureGenerator({
           </button>
         </div>
       </section>
+
+      {overrunMinutes > 0 ? (
+        <section role="status" className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Fixture ends {overrunMinutes} min after the session end ({formatTime(sessionEndTime)}). Match lengths are unchanged; you can still save.
+        </section>
+      ) : null}
 
       {backToBackSummary.total ? (
         <section className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -609,4 +630,20 @@ function minutesBetween(start?: string | null, end?: string | null) {
   const endMinutes = parseTimeToMinutes(end);
   if (startMinutes == null || endMinutes == null) return 0;
   return Math.max(0, endMinutes - startMinutes);
+}
+
+function fixtureOverrunMinutes(games: FixtureGame[], sessionStart?: string | null, sessionEnd?: string | null) {
+  const end = parseTimeToMinutes(sessionEnd);
+  if (end == null || !games.length) return 0;
+  const bookingStart = parseTimeToMinutes(sessionStart);
+  const bookingEnd = end + (bookingStart != null && end < bookingStart ? 1440 : 0);
+  let cursor = bookingStart ?? parseTimeToMinutes(games[0].scheduledStartTime) ?? 0;
+  for (const game of games) {
+    for (const value of [game.scheduledStartTime, game.scheduledEndTime]) {
+      const minutes = parseTimeToMinutes(value);
+      if (minutes == null) return 0;
+      cursor = minutes + Math.max(0, Math.ceil((cursor - minutes) / 1440)) * 1440;
+    }
+  }
+  return Math.max(0, cursor - bookingEnd);
 }
