@@ -783,3 +783,17 @@ Organization admins can configure an alert recipient in **Connections & History 
 The latest published `whatsapp-web.js` release is currently 1.34.8. This workspace applies the official upstream fix [38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2](https://github.com/wwebjs/whatsapp-web.js/commit/38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2) through pnpm's `patchedDependencies`. WhatsApp's new `/login` page exposes connection state through `WAWebBackendEventBus`; the old `WAWebSocketModel` is absent there, causing unpatched workers to time out before reporting an already-visible QR code. The patch updates startup, login events, connection-state checks, logout, and reconnect handling without clearing LocalAuth.
 
 Use the workspace pnpm install so the committed patch is applied, then rebuild and restart the worker. A browser page waiting for pairing will now report `qr_required`; scan with the phone if needed. Do not delete session files to address this compatibility error. Remove the patch only when moving to a published release that includes this fix and after running the library compatibility tests.
+
+## Server-aligned scheduled sending (migration 124)
+
+Apply `supabase/migrations/124_whatsapp_server_timing.sql` to the intended database **before** rebuilding and restarting the updated Mac worker. It adds `message_worker_coordinate_timed` and `message_worker_authorize`; existing worker APIs remain available. The updated worker requires these RPCs and does not fall back to unsynchronized sending. Roll back the worker build if necessary; leave the additive migration installed.
+
+The worker estimates database time from each coordination request's start/end midpoint, then advances that estimate using a monotonic clock. Preparation, dispatch timers, dispatch-window checks, and dispatch timestamps use this server-aligned time. New samples refresh pending deadlines during coordination and authorization, including the first coordination after waking. The five-second scheduled-send window remains unchanged.
+
+An explicit `too_early` authorization response keeps the execution queued until its server deadline. A terminal refusal removes it. Authorization errors/timeouts are treated as uncertain and are not retried automatically; an authorization may have committed even if its response was lost. No retry occurs after an authorized send attempt.
+
+On the Mac, enable **System Settings → General → Date & Time → Set time and date automatically**. This remains useful even though the worker compensates for clock differences.
+
+Private `events.log` diagnostics include `server_clock_sample` (`offset_ms` means database time minus Mac time, plus `round_trip_ms`), `authorization_outcome` with the execution ID, and dispatch-window rejection/expiry events. Negative offsets mean the Mac is ahead. These measurements describe the time of sampling, not historical clock drift. Logs do not include tokens or message bodies.
+
+Validate in development with a dedicated destination before restarting production. After rollout, verify clock samples and the next authorized execution's dispatch/acknowledgement records. Do not automatically resend historical missed or uncertain messages.

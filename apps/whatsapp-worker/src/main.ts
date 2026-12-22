@@ -6,8 +6,8 @@ import { createClient } from '@supabase/supabase-js';
 import QRCode from 'qrcode';
 import { readConfig, root, persist, log } from './config.js';
 import { WhatsAppProvider, browserDoctor } from './provider.js';
-import { ConnectionRetry } from './timing.js';
-import type { Attempt, Result } from './dispatch.js';
+import { ConnectionRetry, ServerClock } from './timing.js';
+import type { Attempt, Result, Authorization } from './dispatch.js';
 import { BackgroundWorkerStep, WorkerOperationError, processingError } from './operations.js';
 import { ExecutionPlanner, WorkerActivity, startCoordination, GROUP_INTERVAL_MS, type WorkerMode, type CoordinationPacket } from './coordination.js';
 import { LocalExecutionQueue } from './execution-queue.js';
@@ -34,6 +34,7 @@ persist(join(lock,'owner.json'), {pid:process.pid});
 const journalRoot=join(root,'journal');mkdirSync(journalRoot,{recursive:true,mode:0o700});
 const db=createClient(config.supabase_url,config.publishable_key,{auth:{persistSession:false,autoRefreshToken:false}});
 const metrics=new RpcMetrics();
+const serverClock=new ServerClock();
 const alertFile=join(root,'alerts.json');
 const alerts=new WorkerAlerts({save:states=>persist(alertFile,states),send:async events=>{
   const response=await fetch(`${config.supabase_url}/functions/v1/whatsapp-alerts`,{method:'POST',headers:{'Content-Type':'application/json',apikey:config.publishable_key},
@@ -78,27 +79,38 @@ function processingFailed(step:string,error:unknown){
 const saved=readdirSync(journalRoot).filter(f=>/^[0-9a-f-]{36}\.json$/.test(f)).map(f=>JSON.parse(readFileSync(join(journalRoot,f),'utf8')) as JournalEntry|Result);
 const journal=new ResultJournal({
   save:(id,entry)=>persist(join(journalRoot,id+'.json'),entry),remove:id=>unlinkSync(join(journalRoot,id+'.json')),
-  report:async result=>{await rpc('result',result);alerts.update('journal_recovery',false);void alerts.flush(true);},acknowledgement:async id=>{const ack=await provider.acknowledgement(id);alerts.update('journal_recovery',false);return ack;},now:Date.now
+  report:async result=>{await rpc('result',result);alerts.update('journal_recovery',false);void alerts.flush(true);},acknowledgement:async id=>{const ack=await provider.acknowledgement(id);alerts.update('journal_recovery',false);return ack;},now:serverClock.now
 },saved);
 const earlyAcks=new Map<string,number>();
-provider.onAck=(id,ack)=>{if(ack>=1){earlyAcks.set(id,Date.now());journal.acknowledge(id,Date.now());}};
+provider.onAck=(id,ack)=>{if(ack>=1){earlyAcks.set(id,serverClock.now());journal.acknowledge(id,serverClock.now());}};
 const queue=new LocalExecutionQueue({
-  now:Date.now,ready:()=>provider.ready(),prepare:id=>rpc('prepare',{id}),authorize:id=>rpc('authorize',{id}),
+  diagnostic:log,now:serverClock.now,ready:()=>provider.ready(),prepare:id=>rpc('prepare',{id}),authorize:async id=>{
+    const started=Date.now();
+    let result:Authorization;
+    try{result=await request<Authorization>('message_worker_authorize','authorize',{id});}
+    catch(error){log('authorization_outcome',{execution_id:id,outcome:'uncertain'});throw error;}
+    const sample=serverClock.observe(result.server_time,started,Date.now());
+    log('authorization_outcome',{execution_id:id,outcome:result.outcome,...sample});
+    return result;
+  },
   journal:result=>{journal.record(result);if(result.provider_message_id&&earlyAcks.has(result.provider_message_id))journal.acknowledge(result.provider_message_id,earlyAcks.get(result.provider_message_id)!);log('execution_recorded',{execution_id:result.id,status:result.status,dispatch_at:result.dispatch_at});},
   send:(group,body)=>provider.send(group,body),report:result=>journal.report(result),onError:error=>processingFailed('dispatch',error)
 });
-const activity=new WorkerActivity(Date.now());
+const activity=new WorkerActivity(serverClock.now());
 const signupImporter = new SignupImportWorker(config, instance, provider);
 let mode:WorkerMode='active',idleRecovery=false;
 const planner=new ExecutionPlanner(),groupSync=new BackgroundWorkerStep(),control=new BackgroundWorkerStep();
 const queuedCommands:Array<{id:string;command:string}>=[];
-const activitySnapshot=()=>activity.snapshot(Date.now(),[
+const activitySnapshot=()=>activity.snapshot(serverClock.now(),[
   ...planner.schedules.filter(s => automaticEnabled && s.enabled),
   ...signupImporter.schedules.map(s => ({ ...asMessageSchedule(s), id: s.id, organization_id: s.organization_id, revision: 1, created_at: s.created_at, updated_at: s.updated_at }))
 ],true,queue.inFlight.size>0 || signupImporter.processing);
 const coordination=startCoordination(async()=>{
   const snapshot=activitySnapshot();
-  const packet=await request<CoordinationPacket>('message_worker_coordinate','coordinate',{state:mode==='idle'?'idle':provider.state,compatible,mode,next_check_at:new Date(snapshot.nextWakeAt).toISOString(),configuration_revision:configRevision,work_revision:workRevision});
+  const started=Date.now();
+  const packet=await request<CoordinationPacket>('message_worker_coordinate_timed','coordinate',{state:mode==='idle'?'idle':provider.state,compatible,mode,next_check_at:new Date(snapshot.nextWakeAt).toISOString(),configuration_revision:configRevision,work_revision:workRevision});
+  if(!packet.server_time)throw new WorkerOperationError('coordinate','migration_124_required');
+  log('server_clock_sample',serverClock.observe(packet.server_time,started,Date.now()));
   if(packet.adaptive_coordination!==true)throw new WorkerOperationError('coordinate','migration_112_required');
   if(!ownsLease)persist(join(root,'rpc-metrics.json'),metrics.snapshot());
   ownsLease=true;idleRecovery=true;alerts.update('startup',false);void alerts.synchronize(packet.alert_revision);if(packet.alert_pending)void alerts.flush(true);
@@ -114,12 +126,12 @@ const coordination=startCoordination(async()=>{
     while(queuedCommands.length){
       const command=queuedCommands.shift()!;
       if(command.command==='disconnect'){connectionStarted=0;queue.update([],false);await provider.disconnect();}
-      if(command.command==='reconnect'){activity.maintain(Date.now());nextGroups=0;if(mode==='active')await provider.reconnect();}
-      if(command.command==='refresh_groups'){activity.maintain(Date.now());nextGroups=0;}
+      if(command.command==='reconnect'){activity.maintain(serverClock.now());nextGroups=0;if(mode==='active')await provider.reconnect();}
+      if(command.command==='refresh_groups'){activity.maintain(serverClock.now());nextGroups=0;}
       await rpc('command_complete',{id:command.id});
     }
   }},processingFailed);
-  const batch=planner.plan(Date.now());
+  const batch=planner.plan(serverClock.now());
   if(batch){
     for(let index=0;index<Math.max(batch.items.length,1);index+=1000){
       const last=index+1000>=batch.items.length;
@@ -133,7 +145,7 @@ const coordination=startCoordination(async()=>{
   // Reading/parsing runs outside coordination so LLM latency cannot expire the worker lease.
   void signupImporter.tick(processingFailed);
   alerts.update('coordinate',false);
-},error=>{configRevision=undefined;processingFailed('coordinate',error);},()=>activitySnapshot().nextWakeAt);
+},error=>{configRevision=undefined;processingFailed('coordinate',error);},()=>Date.now()+activitySnapshot().nextWakeAt-serverClock.now());
 
 const pairingToken = randomBytes(32).toString('hex'), port=config.port??43821, pairingExpires=Date.now()+10*60*1000;
 persist(join(root,'pairing.json'),{url:`http://127.0.0.1:${port}/?token=${pairingToken}`,expires_at:pairingExpires});
@@ -196,7 +208,7 @@ async function main(){
       alerts.update('group_sync',false);
     }},processingFailed);}
     if(!recovering&&(mode==='active'||idleRecovery)){idleRecovery=false;recovering=true;void journal.tick(queue.inFlight,ready,error=>processingFailed('journal_recovery',error)).finally(()=>{recovering=false;});}
-    for(const [id,at] of earlyAcks)if(now-at>3600000)earlyAcks.delete(id);
+    for(const [id,at] of earlyAcks)if(serverClock.now()-at>3600000)earlyAcks.delete(id);
     if(now>=nextMetrics){persist(join(root,'rpc-metrics.json'),metrics.snapshot());nextMetrics=now+3600000;}
     await new Promise(resolve=>setTimeout(resolve,1000));
   }

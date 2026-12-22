@@ -19,6 +19,7 @@ beforeAll(async()=>{
   await db.exec(readFileSync('supabase/migrations/111_efficient_whatsapp_coordination.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/112_schedule_aware_whatsapp_worker.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/113_whatsapp_email_alerts.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/124_whatsapp_server_timing.sql','utf8'));
 },30000);
 beforeEach(async()=>{
   await db.exec(`begin;select set_config('request.jwt.claim.sub','${admin}',true);
@@ -292,4 +293,43 @@ it('restricts alert data and reporting to authorized administrators and the serv
   await rejectAlertSql(()=>db.query("select message_alert_admin($1,'status')",[other]),'Organization administrator required');
   await db.exec('reset role');await db.exec('set local role service_role');
   expect((await db.query<any>('select message_alert_report($1,$2,\'[]\') result',[worker,token])).rows[0].result.organization_id).toBe(org);
+});
+
+async function timedAuthorize(key=token) {
+  return (await db.query<{result:any}>('select message_worker_authorize($1,$2,$3,$4) result',[worker,key,instance,JSON.stringify({id:execution})])).rows[0].result;
+}
+it('distinguishes an early refusal from committed authorization without granting a second attempt',async()=>{
+  await db.exec("update message_executions set scheduled_at=clock_timestamp()+interval '30 seconds'");
+  await rpc('prepare',{id:execution});
+  const early=await timedAuthorize();expect(early.outcome).toBe('too_early');
+  expect(Date.parse(early.server_time)).toBeLessThan(Date.parse(early.scheduled_at));
+  expect((await db.query<any>('select attempt_id from message_executions')).rows[0].attempt_id).toBeNull();
+  await db.exec('update message_executions set scheduled_at=clock_timestamp()');
+  const authorized=await timedAuthorize();expect(authorized.outcome).toBe('authorized');expect(authorized.execution.attempt_id).toBeTruthy();
+  expect((await timedAuthorize()).outcome).toBe('not_authorized');
+});
+it('does not expose timed authorization to invalid credentials or expired leases',async()=>{
+  await db.exec('savepoint invalid_credential');
+  await expect(timedAuthorize('wrong')).rejects.toThrow('Invalid worker credential');
+  await db.exec('rollback to savepoint invalid_credential');
+  await db.exec("update message_worker_connections set lease_until=clock_timestamp()-interval '1 second'");
+  await expect(timedAuthorize()).rejects.toThrow('Worker lease lost');
+});
+it('returns terminal refusal for expired work',async()=>{
+  await rpc('prepare',{id:execution});
+  await db.exec("update message_executions set scheduled_at=clock_timestamp()-interval '10 seconds'");
+  expect((await timedAuthorize()).outcome).toBe('not_authorized');
+  expect((await db.query<any>('select status from message_executions')).rows[0].status).toBe('missed');
+});
+it('adds server time to coordination while preserving the original API',async()=>{
+  const data=JSON.stringify({state:'ready',compatible:true,mode:'active'});
+  const row=(await db.query<any>('select message_worker_coordinate_timed($1,$2,$3,$4) result',[worker,token,instance,data])).rows[0].result;
+  expect(Number.isFinite(Date.parse(row.server_time))).toBe(true);expect(row.adaptive_coordination).toBe(true);
+});
+
+it('refuses timed authorization after a schedule revision changes',async()=>{
+  await rpc('prepare',{id:execution});
+  await db.exec("update message_schedules set enabled=false");
+  expect((await timedAuthorize()).outcome).toBe('not_authorized');
+  expect((await db.query<any>('select status from message_executions')).rows[0].status).toBe('cancelled');
 });

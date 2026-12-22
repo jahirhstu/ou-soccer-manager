@@ -7,6 +7,7 @@ export const COOLDOWN_MS = 5 * 60000;
 export const GROUP_INTERVAL_MS = 15 * 60000;
 export type WorkerSchedule = Schedule & { updated_at: string };
 export interface CoordinationPacket {
+  server_time?: string;
   adaptive_coordination?: boolean;
   alert_revision?: string | null;
   alert_pending?: boolean;
