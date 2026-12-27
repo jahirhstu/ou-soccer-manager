@@ -176,7 +176,7 @@ export default async function PublicPlayerReportPage({
                   label={`Top ${position[0].toUpperCase()}${position.slice(1)}`}
                   subLabel={positionLeadersError ? "Run latest migration" : leader
                     ? `${Number(leader.average_session_rating).toFixed(2)} rating`
-                    : "No rated performances"}
+                    : "No eligible player yet"}
                   value={leaders.length ? leaders.map((row) => row.player_name).join(", ") : "-"}
                   wrapValue
                 />;

@@ -112,3 +112,10 @@ from public.session_performance_results
 where final_rating > 100 or match_points > 40 or nomination_points > 60;
 -- The final query must return no rows.
 ```
+
+
+## Season position award eligibility
+
+Migration `125_season_position_award_eligibility.sql` requires at least **10 matches across 3 distinct sessions in the ranked position** for Top Goalkeeper, Top Defender, and Top Midfielder. Both thresholds are inclusive. Multi-position matches count toward each recorded position, as in the existing season performance calculation. Rankings continue to use average session rating including nomination points, and equal ratings share the award.
+
+Players below either threshold remain in the performance report with a **Provisional** label. Forward rankings and session nomination awards are unchanged. If nobody qualifies, the season award shows **No eligible player yet**. Apply migration 125 before deploying the updated display; no attendance, scores, nominations, or historical performance data are rewritten.

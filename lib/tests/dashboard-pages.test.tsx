@@ -15,6 +15,7 @@ vi.mock("../../app/(shell)", () => ({ AppShell: ({ children }: any) => <main>{ch
 vi.mock("@/components/PublicShell", () => ({ PublicShell: ({ children }: any) => <main>{children}</main> }));
 vi.mock("@/components/PaymentSentButton", () => ({ PaymentSentButton: () => null }));
 
+import PerformanceReport from "../../app/reports/performance/page";
 import Dashboard from "../../app/dashboard/page";
 import PublicReport from "../../app/public/report/page";
 
@@ -146,4 +147,21 @@ describe("public active-season report", () => {
     expect(mocks.rpc).not.toHaveBeenCalledWith("scoped_public_dashboard_highlights", expect.anything());
     expect(mocks.rpc).not.toHaveBeenCalledWith("scoped_public_player_report", expect.anything());
   });
+});
+
+it('keeps provisional players visible and explains season award eligibility', async () => {
+  mocks.rpc.mockResolvedValue({data:[
+    {player_id:'a',player_name:'Provisional Keeper',position:'goalkeeper',matches_played:1,sessions_played:1,average_match_rating:5.33,average_session_rating:66.33,nominations:3},
+    {player_id:'b',player_name:'Eligible Defender',position:'defender',matches_played:10,sessions_played:3,average_match_rating:7,average_session_rating:28,nominations:0},
+    {player_id:'c',player_name:'Forward Player',position:'forward',matches_played:1,sessions_played:1,average_match_rating:7,average_session_rating:28,nominations:0}
+  ],error:null});
+  const html=renderToStaticMarkup(await PerformanceReport({searchParams:Promise.resolve({season:'fall'})}));
+  expect(html).toContain('Provisional Keeper');expect(html).toContain('Eligible Defender');expect(html).toContain('Forward Player');
+  expect(html.match(/>Provisional<\/span>/g)).toHaveLength(1);
+  expect(html).toContain('at least 10 matches across 3 sessions');expect(html).toContain('No eligible player yet.');
+});
+it('shows an empty eligible season award without inventing a winner',async()=>{
+  mocks.rpc.mockImplementation(async name=>({data:name==='scoped_public_position_leaderboards'?{goalkeeper:[],defender:[],midfielder:[]}:[],error:null}));
+  const html=renderToStaticMarkup(await PublicReport({searchParams:Promise.resolve({})}));
+  expect(html).toContain('No eligible player yet');
 });

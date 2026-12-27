@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { Records, useMobile } from "@ou/mobile-core";
-import { accountLoadError, matchPositions, previousMatchPositions, type PerformanceData, type SeasonPerformanceRow } from "@ou/contracts";
+import { accountLoadError, isProvisionalSeasonPosition, matchPositions, previousMatchPositions, type PerformanceData, type SeasonPerformanceRow } from "@ou/contracts";
 import { Button, Busy, Choices, Metrics, Row, Screen, Section, Segments, styles } from "@ou/mobile-ui";
 import { SessionNominations } from "./nominations";
 
@@ -80,7 +80,7 @@ export function MatchPerformance({ sessionId, onBack }: { sessionId: string; onB
       <Text style={styles.muted}>{data.closed ? "Nominations closed" : "Awards reflect all valid nominations"} · {data.votes.length} nominations</Text>
       {matchPositions.slice(0, 3).map(category => <View key={category}><Section>{`Top ${category}`}</Section>{data.awards.filter(a => a.category === category).map(a => <Row key={a.player_id} title={a.player_name} detail={`${a.nominations} nominations`} />)}{!data.awards.some(a => a.category === category) ? <Text style={styles.muted}>No nominations</Text> : null}</View>)}
     </> : null}
-    {tab === "season" ? matchPositions.map(position => <View key={position}><Section>{position.toUpperCase()}</Section>{season.filter(r => r.position === position).map(r => <Row key={r.player_id} title={r.player_name} subtitle={`${r.matches_played} matches · ${r.sessions_played} sessions · ${r.nominations} nominations`} detail={`${Number(r.average_session_rating).toFixed(2)}/${position === "forward" ? 40 : 100}`} />)}{!season.some(r => r.position === position) ? <Text style={styles.muted}>No confirmed performances.</Text> : null}</View>) : null}
+    {tab === "season" ? matchPositions.map(position => <View key={position}><Section>{position.toUpperCase()}</Section><SeasonAwardEligibility rows={season} position={position} />{season.filter(r => r.position === position).map(r => <Row key={r.player_id} title={r.player_name} subtitle={`${isProvisionalSeasonPosition(r) ? "Provisional · " : ""}${r.matches_played} matches · ${r.sessions_played} sessions · ${r.nominations} nominations`} detail={`${Number(r.average_session_rating).toFixed(2)}/${position === "forward" ? 40 : 100}`} />)}{!season.some(r => r.position === position) ? <Text style={styles.muted}>No confirmed performances.</Text> : null}</View>) : null}
   </Screen>;
 }
 
@@ -113,5 +113,11 @@ export function PerformanceHub({ onBack }: { onBack(): void }) {
   if (sessionId) return <MatchPerformance sessionId={sessionId} onBack={() => setSessionId(null)} />;
   const personal = <View><Section>MY MATCH RATINGS</Section>{history.map(r => <Row key={r.session_id} title={r.session_name} subtitle={`${r.positions?.join(" / ") || "Unknown"} · ${r.matches_played} matches · ${r.goals} goals · ${r.assists} assists · ${r.captain_points} captain points`} detail={`${Number(r.final_rating).toFixed(2)} points`} onPress={() => setSessionId(r.session_id)} />)}{!busy && !history.length ? <Text style={styles.muted}>No confirmed performances.</Text> : null}{error ? <><Text style={styles.error}>{error}</Text><Button onPress={() => setRetry(n => n + 1)}>Retry</Button></> : null}</View>;
   if (!seasonId) return <Records resource="seasons" title="Performance by season" onBack={onBack} onSelect={setSeasonId} header={personal} />;
-  return <Screen title="Position leaderboards" onBack={() => setSeasonId(null)}>{personal}{busy ? <Text style={styles.muted}>Loading...</Text> : null}{matchPositions.map(position => <View key={position}><Section>{position.toUpperCase()}</Section>{rows.filter(r => r.position === position).map(r => <Row key={r.player_id} title={r.player_name} subtitle={`${r.matches_played} matches · ${r.sessions_played} sessions · ${r.nominations} nominations`} detail={`${Number(r.average_session_rating).toFixed(2)}/${position === "forward" ? 40 : 100}`} />)}{!busy && !rows.some(r => r.position === position) ? <Text style={styles.muted}>No confirmed performances.</Text> : null}</View>)}</Screen>;
+  return <Screen title="Position leaderboards" onBack={() => setSeasonId(null)}>{personal}{busy ? <Text style={styles.muted}>Loading...</Text> : null}{matchPositions.map(position => <View key={position}><Section>{position.toUpperCase()}</Section><SeasonAwardEligibility rows={rows} position={position} />{rows.filter(r => r.position === position).map(r => <Row key={r.player_id} title={r.player_name} subtitle={`${isProvisionalSeasonPosition(r) ? "Provisional · " : ""}${r.matches_played} matches · ${r.sessions_played} sessions · ${r.nominations} nominations`} detail={`${Number(r.average_session_rating).toFixed(2)}/${position === "forward" ? 40 : 100}`} />)}{!busy && !rows.some(r => r.position === position) ? <Text style={styles.muted}>No confirmed performances.</Text> : null}</View>)}</Screen>;
+}
+
+function SeasonAwardEligibility({ rows, position }: { rows: SeasonPerformanceRow[]; position: string }) {
+  if (position === 'forward') return null;
+  const eligible = rows.some(row => row.position === position && !isProvisionalSeasonPosition(row));
+  return <Text style={styles.muted}>Season award: at least 10 matches across 3 sessions in this position.{eligible ? '' : ' No eligible player yet.'}</Text>;
 }

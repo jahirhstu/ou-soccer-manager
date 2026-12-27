@@ -43,3 +43,9 @@ export function nomineeSelectedInAnotherCategory(
   return nominations.some(nomination => nomination.player_id === playerId && nomination.category !== category)
     || nominationCategories.some(other => other !== category && selected[other] === playerId);
 }
+
+export const seasonPositionAwardMinimum = { matches: 10, sessions: 3 } as const;
+export function isProvisionalSeasonPosition(row: Pick<SeasonPerformanceRow, 'position' | 'matches_played' | 'sessions_played'>) {
+  return ['goalkeeper', 'defender', 'midfielder'].includes(row.position)
+    && (row.matches_played < seasonPositionAwardMinimum.matches || row.sessions_played < seasonPositionAwardMinimum.sessions);
+}
