@@ -6,7 +6,7 @@ import { Records, useMobile } from "@ou/mobile-core";
 import { Badge, Button, Choices, Field, Row, Screen, Section, styles } from "@ou/mobile-ui";
 import { CompleteSession } from "./complete-session";
 
-type Player = { id: string; name: string; status: string | null; notes: string };
+type Player = { session_rate?: number | string; season_member?: boolean; id: string; name: string; status: string | null; notes: string };
 type Roster = { session: { name: string; date: string; status: string }; rows: Player[]; hasMore: boolean; canComplete: boolean };
 export function SessionOperations({ onBack }: { onBack(): void }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -65,7 +65,7 @@ export function Attendance({ sessionId, onBack }: { sessionId: string; onBack():
     <Field label="Search program players" value={query} onChangeText={setQuery} maxLength={100} />
     <Button secondary disabled={busy} onPress={() => { setOffset(0); setSearch(query.trim()); }}>Search</Button>
     {error ? <><Text style={styles.error}>{error}</Text><Button onPress={() => setRefresh((value) => value + 1)}>Retry</Button></> : !roster ? <Text style={styles.muted}>Loading attendance...</Text> : null}
-    {roster?.rows.map((row) => <Row key={row.id} title={row.name} subtitle={row.status ?? "Not registered"} detail={row.notes} onPress={busy || roster.session.status === "cancelled" ? undefined : () => { setPlayer(row); setStatus(row.status ?? "confirmed"); setNotes(row.notes); setError(""); }} />)}
+    {roster?.rows.map((row) => <Row key={row.id} title={row.name} subtitle={row.status ?? "Not registered"} detail={[row.notes, row.session_rate != null ? `${row.season_member ? "Season member" : "Nonmember"} · ${workspace?.currency ?? "CAD"} ${Number(row.session_rate).toFixed(2)}` : ""].filter(Boolean).join(" · ")} onPress={busy || roster.session.status === "cancelled" ? undefined : () => { setPlayer(row); setStatus(row.status ?? "confirmed"); setNotes(row.notes); setError(""); }} />)}
     {roster && !roster.rows.length ? <Text style={styles.muted}>No matching players.</Text> : null}
     <View style={styles.horizontal}><Button secondary disabled={!roster || busy || offset === 0} onPress={() => setOffset(offset - 25)}>Previous</Button><Button secondary disabled={!roster?.hasMore || busy} onPress={() => setOffset(offset + 25)}>Next</Button></View>
   </Screen>;

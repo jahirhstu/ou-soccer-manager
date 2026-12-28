@@ -22,7 +22,11 @@ async function main() {
     throw new Error("Database/API target does not match the latest development inspection.");
   }
 
-  const files = readdirSync("supabase/migrations").filter((file) => /^\d{3}_.+\.sql$/.test(file)).sort();
+  const through = process.argv.find(value => value.startsWith("--through="))?.slice("--through=".length);
+  if (through && !/^\d{3}$/.test(through)) throw new Error("Use --through=NNN for a migration checkpoint.");
+  const allFiles = readdirSync("supabase/migrations").filter((file) => /^\d{3}_.+\.sql$/.test(file)).sort();
+  if (through && !allFiles.some(file => file.startsWith(`${through}_`))) throw new Error("Migration checkpoint does not exist.");
+  const files = allFiles.filter(file => !through || file.slice(0,3) <= through);
   const migrations: Migration[] = files.map((file) => {
     const [version, ...name] = file.replace(/\.sql$/, "").split("_");
     return { version, name: name.join("_"), file, source: readFileSync(`supabase/migrations/${file}`, "utf8") };

@@ -1,3 +1,4 @@
+import { SeasonChargeBreakdown } from "@/components/SeasonChargeBreakdown";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import { CalendarClock, CircleDollarSign, CreditCard, ExternalLink, ReceiptText, TrendingDown, Trophy, Upload, Users, WalletCards, type LucideIcon } from "lucide-react";
@@ -88,11 +89,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <Link className="btn-primary" href="/import-whatsapp"><Upload className="h-4 w-4" /> Import WhatsApp</Link>
           </div>
         </div>
+        {activeSeason.pricing_mode === "package" && <SeasonChargeBreakdown seasonId={activeSeason.id}/>}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Metric icon={Users} label="Players" supportingText="Active players with attendance, payments, or balance activity this season." value={finance.player_count ?? 0} />
           <Metric icon={CalendarClock} label="Sessions" supportingText="All sessions recorded for this season, including upcoming sessions." value={sessionCount ?? 0} />
           <Metric icon={Trophy} label="Upcoming session" supportingText="The date of the next scheduled session." value={upcoming?.[0]?.session_date ?? "-"} />
-          <Metric icon={CircleDollarSign} label="Price per session" supportingText="The standard fee for one session. Individual charges may differ." value={money(activeSeason?.price_per_session)} />
+          <Metric icon={CircleDollarSign} label={activeSeason.pricing_mode === "package" ? "Member package" : "Price per session"} supportingText={activeSeason.pricing_mode === "package" ? `${activeSeason.total_planned_sessions} sessions. Drop-in: ${money(activeSeason.drop_in_rate)} per session.` : "The standard fee for one session. Individual charges may differ."} value={money(activeSeason.pricing_mode === "package" ? activeSeason.member_package_amount : activeSeason.price_per_session)} />
           <Metric icon={CreditCard} label="Signup collected" supportingText="Payments recorded without a specific session attached." value={money(finance.signup_collected)} />
           <Metric icon={CreditCard} label="Drop-in collected" supportingText="Payments recorded against a specific session." value={money(finance.drop_in_collected)} />
           <Metric icon={CreditCard} label="Total collected" supportingText="All player payments received this season, before expenses and refunds." value={money(finance.total_collected)} />

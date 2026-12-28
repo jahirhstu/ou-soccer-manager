@@ -13,7 +13,7 @@ const id='30000000-0000-4000-8000-000000000001';
 const raw='Date: November 29, 2099\nPlayers\n1. Wali\nWaitlist\n1. Habib';
 let records:Record<string,any[]>;
 beforeEach(()=>{
- records={signup_import_runs:[{id,organization_id:'org',status:'needs_review',target_date:'2099-11-29',window_from:'2099-11-24T02:00:00Z',window_until:'2099-11-27T01:00:00Z',configuration:{season_id:'season',program_id:'program',capacity:1},source_message:{id:'source',body:raw},selections:{}}],players:[{id:'one',display_name:'Wali',organization_id:'org'},{id:'two',display_name:'Habib',organization_id:'org'}],player_aliases:[],whatsapp_imports:[{season_id:'season',organization_id:'org',program_id:'program',status:'confirmed',parsed_json:{importType:'season_signup',players:[{matchedPlayerId:'two'}]}}],seasons:[{id:'season',name:'Fall'}],sessions:[],playgrounds:[],ledger_entries:[],attendance:[],session_player_charges:[]};
+ records={signup_import_runs:[{id,organization_id:'org',status:'needs_review',target_date:'2099-11-29',window_from:'2099-11-24T02:00:00Z',window_until:'2099-11-27T01:00:00Z',configuration:{season_id:'season',program_id:'program',capacity:1},source_message:{id:'source',body:raw},selections:{}}],players:[{id:'one',display_name:'Wali',organization_id:'org'},{id:'two',display_name:'Habib',organization_id:'org'}],player_aliases:[],whatsapp_imports:[{season_id:'season',organization_id:'org',program_id:'program',status:'confirmed',parsed_json:{importType:'season_signup',players:[{matchedPlayerId:'two'}]}}],season_signups:[{id:'member-two',organization_id:'org',program_id:'program',season_id:'season',player_id:'two',effective_from:'2026-01-01',cancelled_on:null}],seasons:[{id:'season',name:'Fall'}],sessions:[],playgrounds:[],ledger_entries:[],attendance:[],session_player_charges:[]};
  mocks.db={...importMemoryDB(records),rpc:async()=>({data:[],error:null})};
  mocks.parse.mockReset();mocks.parse.mockResolvedValue({rawText:raw,importType:'session_update',confidence:'high',session:{date:'2099-11-29'},players:[{name:'Wali'},{name:'Habib'}],attendance:[],warnings:[],payments:[],goals:[],teams:[],matches:[],dropouts:[]});
 });
@@ -95,4 +95,23 @@ it('requires a playground selection when an exact name also partially matches an
  const html=renderToStaticMarkup(await ImportPage({searchParams:Promise.resolve({signupRun:id})}));
  expect(html).toContain('Multiple playgrounds match');expect(html).toContain('Choose existing playground');
  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Confirm import/);
+});
+
+it('previews package member and drop-in charges independently before creating a session',async()=>{
+ Object.assign(records.seasons[0],{pricing_mode:'package',member_package_amount:77,total_planned_sessions:9,drop_in_rate:10,price_per_session:8.60});
+ records.signup_import_runs[0].configuration.capacity=2;
+ const html=renderToStaticMarkup(await ImportPage({searchParams:Promise.resolve({signupRun:id})}));
+ expect(impactRow(html,'Habib')).toContain('member');expect(impactRow(html,'Habib')).toContain('8.56');
+ expect(impactRow(html,'Wali')).toContain('Drop-in');expect(impactRow(html,'Wali')).toContain('10.00');
+ expect(html).toContain('name="createSessionPackageNumber"');
+ expect(records.sessions).toHaveLength(0);
+});
+it('previews the lower cent allocation for a later package slot',async()=>{
+ Object.assign(records.seasons[0],{pricing_mode:'package',member_package_amount:77,total_planned_sessions:9,drop_in_rate:10,price_per_session:8.60});
+ records.signup_import_runs[0].configuration.capacity=2;
+ records.signup_import_runs[0].session_id='slot-six';
+ records.sessions=[{id:'slot-six',season_id:'season',session_date:'2099-11-29',status:'scheduled',package_session_number:6,price_per_session:8.60}];
+ const html=renderToStaticMarkup(await ImportPage({searchParams:Promise.resolve({signupRun:id})}));
+ expect(impactRow(html,'Habib')).toContain('8.55');expect(impactRow(html,'Habib')).not.toContain('8.60');
+ expect(impactRow(html,'Wali')).toContain('10.00');
 });

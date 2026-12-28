@@ -17,6 +17,9 @@ type PublicSessionRow = {
   playground_name: string | null;
   location: string | null;
   price_per_session: number | string | null;
+  pricing_mode?: string;
+  member_rate?: number | string | null;
+  drop_in_rate?: number | string | null;
   status: string | null;
 };
 
@@ -31,12 +34,15 @@ export default async function PublicSessionsPage({
   const supabase = await createSupabaseServerClient();
   const tenantSlug = await getRequestTenantSlug();
   const programSlug = await getRequestProgramSlug();
-  const [{ data, error }, profile] = await Promise.all([
+  const [{ data, error }, profile, {data:rateRows,error:rateError}] = await Promise.all([
     supabase.rpc("scoped_public_sessions", { p_organization_slug: tenantSlug, p_program_slug: programSlug || null }),
-    getCurrentProfile()
+    getCurrentProfile(),
+    supabase.rpc("scoped_public_session_rates", {p_organization_slug:tenantSlug,p_program_slug:programSlug||null})
   ]);
+  if(rateError) throw new Error(rateError.message);
   const showReturnLink = hasPermission(profile?.role, "manage_attendance");
-  const rows = sortRows((data ?? []) as PublicSessionRow[], sortKey(filters.sort));
+  const rates=new Map<string,any>((Array.isArray(rateRows)?rateRows:[]).filter((r:any)=>r.pricing_mode === "package").map((r:any)=>[r.session_id,r]));
+  const rows = sortRows((data ?? []).map((row:any)=>({...row,...rates.get(row.id)})) as PublicSessionRow[], sortKey(filters.sort));
 
   return (
     <PublicShell returnHref={showReturnLink ? "/dashboard" : undefined} returnLabel="Return">
@@ -67,7 +73,7 @@ export default async function PublicSessionsPage({
             { header: "Name", cell: (row) => row.name ?? "-" },
             { header: "Season", cell: (row) => row.season_name ?? "-" },
             { header: "Playground", cell: (row) => row.playground_name ?? row.location ?? "-" },
-            { header: "Price", cell: (row) => row.price_per_session == null ? "Season default" : money(numberValue(row.price_per_session)) },
+            { header: "Price", cell: (row) => row.pricing_mode === "package" ? `Member ${row.member_rate == null ? "—" : money(Number(row.member_rate))} / drop-in ${money(Number(row.drop_in_rate))}` : row.price_per_session == null ? "Season default" : money(numberValue(row.price_per_session)) },
             { header: "Status", cell: (row) => row.status ? <StatusBadge status={row.status} /> : "-" }
           ]}
           empty={error ? "No sessions available until the migration is applied." : "No sessions yet."}

@@ -1,3 +1,4 @@
+import { loadSessionPricing } from "../season-pricing";
 import { createSupabaseServerClient } from "../supabase/server";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
@@ -15,14 +16,9 @@ export async function applySessionUsage({
   source: "whatsapp_import" | "session_completed" | "manual";
   markSessionCompleted?: boolean;
 }) {
-  const { data: session, error: sessionError } = await supabase
-    .from("sessions")
-    .select("id,organization_id,season_id,program_id,session_date,status,price_per_session,seasons(price_per_session,program_id)")
-    .eq("id", sessionId)
-    .single();
-  if (sessionError) throw new Error(sessionError.message);
-
-  const effectivePrice = Number(session.price_per_session ?? (session.seasons as any)?.price_per_session ?? 0);
+  const { session, rateFor } = await loadSessionPricing(supabase, sessionId);
+  if (session.status === "cancelled") throw new Error("Cancelled sessions cannot be billed.");
+  const effectivePrice = session.seasons?.pricing_mode === "package" ? null : Number(session.price_per_session ?? session.seasons?.price_per_session ?? 0);
   const programId = session.program_id ?? (session.seasons as any)?.program_id ?? null;
   const shouldMarkConfirmedPlayed = markSessionCompleted || session.status === "completed" || String(session.session_date) < currentDateString();
 
@@ -60,7 +56,7 @@ export async function applySessionUsage({
     if(lookup.error)throw new Error(lookup.error.message);
     let charge=lookup.data;
     if(!charge) {
-      const inserted=await supabase.from('session_player_charges').insert({season_id:session.season_id,program_id:programId,player_id:row.player_id,session_id:sessionId,amount:effectivePrice,original_amount:effectivePrice,waiver_amount:0,sessions_count:1,source,created_by:actorId}).select('id,player_id,amount,ledger_entry_id').single();
+      const inserted=await supabase.from('session_player_charges').insert({season_id:session.season_id,program_id:programId,player_id:row.player_id,session_id:sessionId,...rateFor(row.player_id),original_amount:rateFor(row.player_id).amount,waiver_amount:0,sessions_count:1,source,created_by:actorId}).select('id,player_id,amount,ledger_entry_id').single();
       if(inserted.error && !isUniqueViolation(inserted.error))throw new Error(inserted.error.message);
       charge=inserted.data;
       if(!charge) {
@@ -101,6 +97,8 @@ export async function applySessionUsage({
       skipped_existing_charges: skippedExistingCharges,
       removed_non_billable_charges: removedCharges,
       price_per_session: effectivePrice,
+      pricing_mode: session.seasons?.pricing_mode ?? "legacy",
+      player_rates: billableAttendance.map(row => ({player_id:row.player_id,...rateFor(row.player_id)})),
       confirmed_changed_to_played: shouldMarkConfirmedPlayed ? confirmedPlayerIds.length : 0
     }
   });

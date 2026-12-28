@@ -1,3 +1,4 @@
+import { loadSessionPricing } from "../season-pricing";
 import { importedSessionName, importPlaygroundCandidates, normalizeImportedTime } from "../import-session-details";
 import { createSupabaseAdminClient } from "../supabase/admin";
 import { randomUUID } from "node:crypto";
@@ -278,7 +279,7 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
       .single();
     if (error) throw new Error(error.message);
 
-    const sessionPrice = targetSessionId ? await getEffectiveSessionPrice(supabase, targetSessionId) : null;
+    const pricing = targetSessionId ? await loadSessionPricing(supabase, targetSessionId) : null;
     const creditBeforeSession =
       targetSeasonId && targetSessionId
         ? await getCreditBeforeSession(supabase, targetSeasonId, targetSessionId)
@@ -289,6 +290,7 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
     let skippedPayments = 0;
     for (const payment of parsed.payments ?? []) {
       if (!payment.matchedPlayerId || !targetSeasonId) continue;
+      const sessionPrice = pricing ? pricing.rateFor(payment.matchedPlayerId).amount : null;
       const parsedAmount = Number(payment.amount ?? 0);
       const parsedSessionsCovered = Number(payment.sessionsCovered ?? 0);
       const amountSource = normalizeImportedPaymentAmountSource(payment);
@@ -339,7 +341,7 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
       }
       const sessionsCovered =
         (Number.isFinite(parsedSessionsCovered) && parsedSessionsCovered > 0 ? parsedSessionsCovered : null) ??
-        (parsed.importType === "session_update" ? sessionsCoveredFromAmount(paymentAmount, sessionPrice) : null);
+        (parsed.importType === "session_update" && pricing?.session.seasons?.pricing_mode !== "package" ? sessionsCoveredFromAmount(paymentAmount, sessionPrice) : null);
       const paymentRow = await importPaymentOnce({
         supabase,
         seasonId: targetSeasonId,
@@ -606,17 +608,17 @@ async function resolveTargetSeasonId({
 }) {
   if (!requestedSeasonId) return undefined;
   if (requestedSeasonId !== "__create__") {
-    const { error } = await supabase
-      .from("seasons")
-      .update({
-        name: formValue(formData, "createSeasonName") || parsed.season?.name || "Imported season",
-        start_date: nullableFormValue(formData, "createSeasonStartDate"),
-        end_date: nullableFormValue(formData, "createSeasonEndDate"),
-        total_planned_sessions: numberValue(formData, "createSeasonTotalSessions") ?? null,
-        price_per_session: numberValue(formData, "createSeasonPricePerSession") ?? parsed.season?.pricePerSession ?? parsed.session?.pricePerSession ?? 0
-      })
-      .eq("id", requestedSeasonId);
-    if (error) throw new Error(error.message);
+    // Weekly automation supplies no season-edit fields. Preserve its configuration.
+    const changes: Record<string, unknown> = {};
+    if (formData.has("createSeasonName") && formValue(formData,"createSeasonName")) changes.name=formValue(formData,"createSeasonName");
+    if (formData.has("createSeasonStartDate")) changes.start_date=nullableFormValue(formData,"createSeasonStartDate");
+    if (formData.has("createSeasonEndDate")) changes.end_date=nullableFormValue(formData,"createSeasonEndDate");
+    if (formData.has("createSeasonTotalSessions")) changes.total_planned_sessions=numberValue(formData,"createSeasonTotalSessions") ?? null;
+    if (formData.has("createSeasonPricePerSession")) changes.price_per_session=numberValue(formData,"createSeasonPricePerSession") ?? 0;
+    if (Object.keys(changes).length) {
+      const { error } = await supabase.from("seasons").update(changes).eq("id",requestedSeasonId);
+      if (error) throw new Error(error.message);
+    }
     return requestedSeasonId;
   }
 
@@ -677,7 +679,8 @@ async function resolveTargetSessionId({
       location: preserve ? current.data.location : playground?.name ?? location,
       start_time: normalizeImportedTime(nullableFormValue(formData, "createSessionStartTime")) ?? null,
       end_time: normalizeImportedTime(nullableFormValue(formData, "createSessionEndTime")) ?? null,
-      price_per_session: numberValue(formData, "createSessionPricePerSession") ?? null
+      price_per_session: numberValue(formData, "createSessionPricePerSession") ?? null,
+      ...(numberValue(formData, "createSessionPackageNumber") != null ? {package_session_number: numberValue(formData, "createSessionPackageNumber")} : {})
     };
     if (seasonId) updatePayload.season_id = seasonId;
     if (duration) updatePayload.notes = `Duration: ${duration}. Updated from WhatsApp import.`;
@@ -707,6 +710,7 @@ async function resolveTargetSessionId({
       start_time: normalizeImportedTime(formData.has("createSessionStartTime") ? nullableFormValue(formData, "createSessionStartTime") : parsed.session?.startTime) ?? null,
       end_time: normalizeImportedTime(formData.has("createSessionEndTime") ? nullableFormValue(formData, "createSessionEndTime") : parsed.session?.endTime) ?? null,
       price_per_session: numberValue(formData, "createSessionPricePerSession") ?? parsed.session?.pricePerSession ?? null,
+      package_session_number: numberValue(formData, "createSessionPackageNumber") ?? null,
       status: "scheduled",
       notes: duration ? `Duration: ${duration}. Created from WhatsApp import.` : "Created from WhatsApp import",
       created_by: actorId
@@ -752,19 +756,6 @@ async function findExistingPlayground(
   const candidates = importPlaygroundCandidates(name,data ?? [],rawText);
   if (candidates.length > 1) throw new Error("Multiple playgrounds match. Select the correct playground before confirming.");
   return candidates[0];
-}
-
-async function getEffectiveSessionPrice(
-  supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,
-  sessionId: string
-) {
-  const { data, error } = await supabase
-    .from("sessions")
-    .select("price_per_session,seasons(price_per_session)")
-    .eq("id", sessionId)
-    .single();
-  if (error) throw new Error(error.message);
-  return Number(data.price_per_session ?? (data.seasons as any)?.price_per_session ?? 0);
 }
 
 async function importPaymentOnce({

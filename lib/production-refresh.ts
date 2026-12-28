@@ -12,7 +12,7 @@ export const refreshTables = [
   'players', 'player_aliases', 'playgrounds', 'seasons', 'sessions', 'payments',
   'attendance', 'dropouts', 'ledger_entries', 'session_player_charges',
   'session_teams', 'session_team_players', 'session_matches', 'session_team_update_events',
-  'goals', 'session_team_lineups', 'whatsapp_imports', 'audit_logs', 'leagues',
+  'goals', 'session_team_lineups', 'whatsapp_imports', 'season_signups', 'audit_logs', 'leagues',
   'league_teams', 'league_team_players', 'league_matches', 'club_expenses',
   'session_team_builder_drafts', 'player_performance_ratings', 'notifications',
   'club_balance_transfers', 'match_player_positions', 'session_performance_voting',

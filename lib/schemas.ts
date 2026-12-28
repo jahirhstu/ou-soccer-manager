@@ -29,6 +29,7 @@ export const seasonSchema = z.object({
 export const sessionSchema = z.object({
   season_id: z.string().uuid(),
   program_id: z.preprocess((value) => (value === "" || value == null ? undefined : value), z.string().uuid().optional()),
+  package_session_number: z.preprocess((value) => value === "" || value == null ? undefined : value, z.coerce.number().int().positive().optional()),
   playground_id: z.preprocess((value) => (value === "" || value == null ? undefined : value), z.string().uuid().optional()),
   name: z.string().optional().nullable(),
   session_date: z.string().min(8),

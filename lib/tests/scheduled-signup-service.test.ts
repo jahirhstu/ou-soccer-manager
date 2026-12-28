@@ -17,7 +17,7 @@ function db() {
 }
 beforeEach(()=>{
   tables.length=0;evidence.length=0;confirm.mockReset();confirm.mockResolvedValue({success:true});rpc.mockReset();rpc.mockResolvedValue({data:{id:'run',status:'imported'},error:null});parser.mockReset();parser.mockResolvedValue(structuredClone(parsed));
-  records={players:[{id:'rafiul',display_name:'Rafiul'},{id:'guest',display_name:'Guest'}],player_aliases:[],whatsapp_imports:[{parsed_json:{players:[{matchedPlayerId:'rafiul'}]}}]};
+  records={players:[{id:'rafiul',display_name:'Rafiul'},{id:'guest',display_name:'Guest'}],player_aliases:[],season_signups:[{id:'membership',player_id:'rafiul',effective_from:'2026-01-01',cancelled_on:null}],whatsapp_imports:[{parsed_json:{players:[{matchedPlayerId:'rafiul'}]}}]};
 });
 it('delegates automatic confirmation and charging to the existing WhatsApp importer',async()=>{
   await processSignupRun(db(),run,[message],true);
@@ -44,8 +44,9 @@ it('accepts a valid latest signup before history reaches the opening time',async
   await processSignupRun(db(),run,[message],false,false,true);expect(confirm).toHaveBeenCalledTimes(1);
 });
 it('does not assume payment records imply season membership',async()=>{
-  records.whatsapp_imports=[];
-  await expect(processSignupRun(db(),run,[message],true)).rejects.toThrow('No confirmed season signup roster');expect(rpc).not.toHaveBeenCalled();
+  records.season_signups=[];
+  records.payments=[{player_id:'rafiul',season_id:'season',amount:195}];
+  await expect(processSignupRun(db(),run,[message],true)).rejects.toThrow('No season signups exist');expect(rpc).not.toHaveBeenCalled();
 });
 
 it('requests another history batch only when no matching signup was found',async()=>{

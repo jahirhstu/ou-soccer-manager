@@ -1,3 +1,4 @@
+import { packageSessionAmount } from "@/lib/season-pricing";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { AppShell } from "../(shell)";
@@ -18,7 +19,7 @@ export default async function SessionsPage({
   const filters = await searchParams;
   const supabase = await createSupabaseServerClient();
   const program = await getCurrentProgram();
-  let sessionsQuery = supabase.from("sessions").select("*,programs(name),seasons(name),playgrounds(name)").order("session_date", { ascending: false });
+  let sessionsQuery = supabase.from("sessions").select("*,programs(name),seasons(*),playgrounds(name)").order("session_date", { ascending: false });
   if (program?.id) sessionsQuery = sessionsQuery.eq("program_id", program.id);
   const [{ data }, profile] = await Promise.all([
     sessionsQuery,
@@ -38,7 +39,7 @@ export default async function SessionsPage({
         { header: "Program", cell: (row: any) => row.programs?.name ?? "-" },
         { header: "Season", cell: (row: any) => row.seasons?.name ?? "-" },
         { header: "Playground", cell: (row: any) => row.playgrounds?.name ?? row.location ?? "-" },
-        { header: "Price", cell: (row) => row.price_per_session == null ? "Season default" : money(row.price_per_session) },
+        { header: "Price", cell: (row:any) => row.seasons?.pricing_mode === "package" ? `Member ${row.package_session_number ? money(packageSessionAmount(Number(row.seasons.member_package_amount),row.seasons.total_planned_sessions,row.package_session_number)) : "—"} / drop-in ${money(row.seasons.drop_in_rate)}` : row.price_per_session == null ? "Season default" : money(row.price_per_session) },
         { header: "Status", cell: (row) => <StatusBadge status={row.status} /> }
       ]} />
     </AppShell>

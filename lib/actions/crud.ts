@@ -1,5 +1,6 @@
 "use server";
 
+import { loadSessionPricing } from "../season-pricing";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -348,7 +349,8 @@ export async function applySessionFeeWaiver(formData: FormData) {
     .maybeSingle();
   if (chargeError) throw new Error(chargeError.message);
 
-  const originalAmount = Number(existingCharge?.original_amount ?? existingCharge?.amount ?? session.price_per_session ?? (session.seasons as any)?.price_per_session ?? 0);
+  const rate = (await loadSessionPricing(supabase, sessionId)).rateFor(playerId);
+  const originalAmount = Number(existingCharge?.original_amount ?? existingCharge?.amount ?? rate.amount);
   if (waiverAmount > originalAmount) throw new Error("Waiver amount cannot exceed the original session fee.");
 
   const netAmount = Number((originalAmount - waiverAmount).toFixed(2));
@@ -380,6 +382,8 @@ export async function applySessionFeeWaiver(formData: FormData) {
         sessions_count: 1,
         source: "manual",
         created_by: profile.id,
+        rate_kind: rate.rate_kind,
+        signup_id: rate.signup_id,
         ...waiverPayload
       })
       .select("id,ledger_entry_id")

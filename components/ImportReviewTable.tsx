@@ -6,6 +6,7 @@ import { confirmWhatsAppImport, parseWhatsAppAction } from "@/lib/actions/import
 import type { ParsedWhatsAppImport, Player, PlayerAlias, Playground, Season, Session } from "@/lib/types";
 import { importedSessionName, importPlaygroundCandidates } from "@/lib/import-session-details";
 import { previewSignupAllocation, type SignupAllocationContext } from "@/lib/signup-allocation";
+import { resolvePlayerRate, seasonRateLabel, type RateSignup } from "@/lib/season-pricing";
 import { money } from "@/lib/utils";
 import { PlayerSelect } from "./FormControls";
 import { importIdentityCandidates } from "@/packages/contracts/src/import-identity";
@@ -30,6 +31,7 @@ type SessionChargeRow = {
   amount: number | string | null;
   original_amount?: number | string | null;
   waiver_amount?: number | string | null;
+  rate_kind?: string;
 };
 type SessionAttendanceRow = {
   player_id: string;
@@ -47,8 +49,10 @@ export function ImportReviewTable({
   seasons,
   sessionAttendance,
   sessionCharges,
-  sessions
+  sessions,
+  seasonSignups = []
 }: {
+  seasonSignups?: (RateSignup & {season_id:string})[];
   initialImport?: {runId:string;rawText:string;parsed?:ParsedWhatsAppImport;allocation?:SignupAllocationContext;seasonId:string;sessionId:string;selections:Record<string,string>;status:string;error?:string};
   aliases: PlayerAlias[];
   ledgerEntries: LedgerEntryRow[];
@@ -114,6 +118,12 @@ export function ImportReviewTable({
   const [selectedSessionId, setSelectedSessionId] = useState(defaultSessionId);
   const selectedSeason = seasons.find((season) => season.id === selectedSeasonId);
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
+  const [slotEdit, setSlotEdit] = useState<{key:string;value:string} | null>(null);
+  const slotKey = `${selectedSeasonId}:${selectedSessionId}`;
+  const [dateEdit,setDateEdit] = useState<{key:string;value:string} | null>(null);
+  const pricingDate = dateEdit?.key === slotKey ? dateEdit.value : selectedSession?.session_date ?? parsed?.session?.date ?? "";
+  const packageSlot = slotEdit?.key === slotKey ? Number(slotEdit.value) : selectedSession?.package_session_number ?? Math.max(0,...sessions.filter(s=>s.season_id===selectedSeasonId).map(s=>s.package_session_number??0))+1;
+
   const [locationEdit, setLocationEdit] = useState<{key:string; text:string; id:string} | null>(null);
   const locationKey = `${selectedSessionId}:${state?.parsed?.rawText ?? ""}`;
   const editingLocation = locationEdit?.key === locationKey ? locationEdit : null;
@@ -270,6 +280,9 @@ export function ImportReviewTable({
             requireExplicitIdentity={Boolean(initialImport)}
             sessionAttendance={sessionAttendance}
             sessionCharges={sessionCharges}
+            seasonSignups={seasonSignups}
+            packageSlot={packageSlot}
+            pricingDate={pricingDate}
           />
           <details className="overflow-hidden rounded border border-amber-200 bg-amber-50" open>
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-amber-900">Review and fix parsed details</summary>
@@ -292,7 +305,7 @@ export function ImportReviewTable({
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Season price per session
-                  <input className="input bg-white" defaultValue={selectedSeason?.price_per_session ?? parsed.season?.pricePerSession ?? parsed.session?.pricePerSession ?? ""} key={`season-price-${selectedSeasonId}-${parsed.rawText.length}`} min="0" name="createSeasonPricePerSession" placeholder="0.00" step="0.01" type="number" />
+                  <input className="input bg-white" defaultValue={selectedSeason?.price_per_session ?? parsed.season?.pricePerSession ?? parsed.session?.pricePerSession ?? ""} key={`season-price-${selectedSeasonId}-${parsed.rawText.length}`} min="0" name="createSeasonPricePerSession" disabled={selectedSeason?.pricing_mode === "package"} placeholder="0.00" step="0.01" type="number" />
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Season start date
@@ -312,7 +325,7 @@ export function ImportReviewTable({
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Session date
-                  <input className="input bg-white" defaultValue={selectedSession?.session_date ?? parsed.session?.date ?? ""} key={`session-date-${selectedSessionId}-${parsed.rawText.length}`} name="createSessionDate" type="date" />
+                  <input className="input bg-white" defaultValue={selectedSession?.session_date ?? parsed.session?.date ?? ""} key={`session-date-${selectedSessionId}-${parsed.rawText.length}`} name="createSessionDate" type="date" onChange={e=>setDateEdit({key:slotKey,value:e.target.value})} />
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Playground / location
@@ -341,9 +354,14 @@ export function ImportReviewTable({
                   <input className="input bg-white" defaultValue={parsed.session?.duration ?? ""} name="createSessionDuration" placeholder="Example: 90 minutes" />
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
-                  Session price override
+                  Legacy session price override
                   <input className="input bg-white" defaultValue={selectedSession?.price_per_session ?? parsed.session?.pricePerSession ?? ""} key={`session-price-${selectedSessionId}-${parsed.rawText.length}`} min="0" name="createSessionPricePerSession" placeholder="Optional" step="0.01" type="number" />
                 </label>
+                {selectedSeason?.pricing_mode === "package" && <label className="grid gap-1 text-sm font-medium text-slate-700">
+                  Package session number (1–{selectedSeason.total_planned_sessions})
+                  <input className="input bg-white" name="createSessionPackageNumber" type="number" min="1" max={selectedSeason.total_planned_sessions ?? undefined} required value={packageSlot || ""} onChange={e=>setSlotEdit({key:slotKey,value:e.target.value})}/>
+                  <span className="text-xs">Member charges follow the exact package allocation. Drop-ins: {money(selectedSeason.drop_in_rate ?? 0)}.</span>
+                </label>}
               </div>
             </div>
           </details>
@@ -642,7 +660,10 @@ function ImpactPreview({
   creatingSession = false,
   requireExplicitIdentity = false,
   sessionAttendance,
-  sessionCharges
+  sessionCharges,
+  seasonSignups = [],
+  packageSlot,
+  pricingDate
 }: {
   aliasesByName: Map<string, PlayerAlias>;
   ledgerEntries: LedgerEntryRow[];
@@ -658,6 +679,9 @@ function ImpactPreview({
   requireExplicitIdentity?: boolean;
   sessionAttendance: SessionAttendanceRow[];
   sessionCharges: SessionChargeRow[];
+  seasonSignups?: (RateSignup & {season_id:string})[];
+  packageSlot?: number;
+  pricingDate?: string;
 }) {
   const rows = buildImpactRows({
     aliasesByName,
@@ -673,7 +697,10 @@ function ImpactPreview({
     creatingSession,
     requireExplicitIdentity,
     sessionAttendance,
-    sessionCharges
+    sessionCharges,
+    seasonSignups,
+    packageSlot,
+  pricingDate
   });
 
   return (
@@ -691,7 +718,7 @@ function ImpactPreview({
             <thead className="bg-slate-50 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Player</th>
-                <th className="px-4 py-3">Current</th>
+                <th className="px-4 py-3">Rate</th><th className="px-4 py-3">Current</th>
                 <th className="px-4 py-3">Payment added</th>
                 <th className="px-4 py-3">Session charge</th>
                 <th className="px-4 py-3">After import</th>
@@ -707,7 +734,7 @@ function ImpactPreview({
                     {row.createsNew ? <span className="ml-2 rounded bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">New player</span> : null}
                     {!row.matched ? <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Unmatched</span> : null}
                   </td>
-                  <td className="px-4 py-3">{signedMoney(row.currentBalance)}</td>
+                  <td className="px-4 py-3">{seasonRateLabel(row.rateKind)}</td><td className="px-4 py-3">{signedMoney(row.currentBalance)}</td>
                   <td className="px-4 py-3 text-emerald-700">{row.paymentAdded ? `+${money(row.paymentAdded)}` : money(0)}</td>
                   <td className={`px-4 py-3 ${row.sessionCharge < 0 ? "text-emerald-700" : "text-rose-700"}`}>
                     {row.sessionCharge > 0 ? `-${money(row.sessionCharge)}` : row.sessionCharge < 0 ? `+${money(Math.abs(row.sessionCharge))}` : money(0)}
@@ -747,7 +774,10 @@ function buildImpactRows({
   creatingSession = false,
   requireExplicitIdentity = false,
   sessionAttendance,
-  sessionCharges
+  sessionCharges,
+  seasonSignups = [],
+  packageSlot,
+  pricingDate
 }: {
   aliasesByName: Map<string, PlayerAlias>;
   ledgerEntries: LedgerEntryRow[];
@@ -763,8 +793,11 @@ function buildImpactRows({
   requireExplicitIdentity?: boolean;
   sessionAttendance: SessionAttendanceRow[];
   sessionCharges: SessionChargeRow[];
+  seasonSignups?: (RateSignup & {season_id:string})[];
+  packageSlot?: number;
+  pricingDate?: string;
 }) {
-  const sessionPrice = Number(selectedSession?.price_per_session ?? parsed.session?.pricePerSession ?? selectedSeason?.price_per_session ?? 0);
+
   const names = new Set<string>();
   parsed.players.forEach((row) => names.add(row.name));
   parsed.attendance.forEach((row) => names.add(row.playerName));
@@ -779,6 +812,14 @@ function buildImpactRows({
       const match = resolvePreviewMatch(name, matchSelections, players, playersByName, aliasesByName, !requireExplicitIdentity);
       if (match.ignored) return null;
       const playerId = match.playerId;
+      let rate = {amount:Number(selectedSession?.price_per_session ?? parsed.session?.pricePerSession ?? selectedSeason?.price_per_session ?? 0),rate_kind:"legacy"};
+      if (selectedSeason?.pricing_mode === "package") {
+        try { rate = resolvePlayerRate({session_date:pricingDate ?? selectedSession?.session_date ?? parsed.session?.date ?? "",package_session_number:packageSlot,seasons:selectedSeason},playerId??"__new__",seasonSignups.filter(s=>s.season_id===seasonId)); }
+        catch { rate = {amount:0,rate_kind:"Select a valid package slot"}; }
+      }
+      const snapshot = playerId && selectedSession ? sessionCharges.find(c=>c.session_id===selectedSession.id && c.player_id===playerId) : undefined;
+      if (snapshot) rate={amount:Number(snapshot.amount),rate_kind:snapshot.rate_kind??"legacy"};
+      const sessionPrice = rate.amount;
       const currentBalance = playerId ? getCurrentBalance(playerReports, playerId, seasonId) : 0;
       const paymentAdded = estimatePaymentAdded({
         ledgerEntries,
@@ -804,6 +845,7 @@ function buildImpactRows({
       const afterBalance = currentBalance + paymentAdded - sessionCharge;
       return {
         name,
+        rateKind:rate.rate_kind,
         currentBalance,
         paymentAdded,
         sessionCharge,
@@ -815,6 +857,7 @@ function buildImpactRows({
     })
     .filter(Boolean) as Array<{
       name: string;
+      rateKind: string;
       currentBalance: number;
       paymentAdded: number;
       sessionCharge: number;

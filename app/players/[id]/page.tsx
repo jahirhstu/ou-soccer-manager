@@ -14,7 +14,7 @@ export default async function PlayerDetailPage({ params }: { params: Promise<{ i
   const { id } = await params;
   const program = await getCurrentProgram();
   const supabase = await createSupabaseServerClient();
-  const [{ data: player }, { data: payments }, { data: waivers }, { data: attendance }, { data: ledger }, { data: goals }, { data: summary }, profile] = await Promise.all([
+  const [{ data: player }, { data: payments }, { data: waivers }, { data: attendance }, { data: ledger }, { data: goals }, { data: summary }, profile, {data:signups,error:signupError}] = await Promise.all([
     supabase.from("players").select("*").eq("id", id).single(),
     supabase.from("payments").select("*,seasons(name)").eq("player_id", id).gt("amount", 0).order("payment_date", { ascending: false }),
     supabase
@@ -27,8 +27,10 @@ export default async function PlayerDetailPage({ params }: { params: Promise<{ i
     supabase.from("ledger_entries").select("*,seasons(name),sessions(session_date,name),counterparty:players!ledger_entries_related_player_id_fkey(display_name)").eq("player_id", id).order("created_at", { ascending: false }),
     supabase.from("goals").select("*,sessions(session_date),assist:players!goals_assist_player_id_fkey(display_name)").eq("scorer_id", id).eq("goal_type", "goal"),
     supabase.from("player_season_payment_summary").select("*").eq("player_id", id),
-    getCurrentProfile()
+    getCurrentProfile(),
+    supabase.from("season_signups").select("*,seasons(name)").eq("player_id",id).order("effective_from",{ascending:false})
   ]);
+  if(signupError) throw new Error(signupError.message);
   return (
     <AppShell>
       <div className="grid gap-6">
@@ -99,6 +101,15 @@ export default async function PlayerDetailPage({ params }: { params: Promise<{ i
             { header: "Sessions", cell: (row) => row.sessions_count ?? "-" },
             { header: "Description", cell: (row) => row.description ?? "-" }
           ]} />
+        </section>
+        <section className="grid gap-3">
+          <h2 className="section-title">Season signup history</h2>
+          <DataTable rows={signups??[]} columns={[
+            {header:"Season",cell:(row:any)=>row.seasons?.name ?? "—"},
+            {header:"Member from",cell:(row)=>row.effective_from},
+            {header:"Cancelled from",cell:(row)=>row.cancelled_on ?? "—"},
+            {header:"Source",cell:(row)=>row.source === "confirmed_import" ? "Confirmed roster" : "Manual"}
+          ]}/>
         </section>
         <section className="grid gap-3">
           <h2 className="section-title">Goals and assists</h2>

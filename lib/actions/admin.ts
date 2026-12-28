@@ -10,6 +10,7 @@ const orgRoles = ["owner", "admin", "player"] as const;
 const membershipStatuses = ["pending", "active", "rejected", "suspended"] as const;
 
 const cleanupTables = [
+  "season_signups",
   "whatsapp_imports",
   "league_team_players",
   "league_matches",

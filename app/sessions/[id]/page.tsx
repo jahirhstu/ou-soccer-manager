@@ -1,3 +1,4 @@
+import { packageSessionAmount, resolvePlayerRate, seasonRateLabel, type RateSignup } from "@/lib/season-pricing";
 import { DataTable } from "@/components/DataTable";
 import { FixtureScheduleCard } from "@/components/FixtureScheduleCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -12,7 +13,7 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
   const { id } = await params;
   const supabase = await createSupabaseServerClient();
   const [{ data: session }, { data: attendance }, { data: charges }, { data: dropouts }, { data: goals }, { data: teams }, { data: matches }, profile] = await Promise.all([
-    supabase.from("sessions").select("*,seasons(name),playgrounds(name)").eq("id", id).single(),
+    supabase.from("sessions").select("*,seasons(*),playgrounds(name)").eq("id", id).single(),
     supabase.from("attendance").select("*,players(display_name)").eq("session_id", id),
     supabase
       .from("session_player_charges")
@@ -32,6 +33,13 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
       .order("match_number"),
     getCurrentProfile()
   ]);
+  let signups: RateSignup[]=[];
+  if ((session?.seasons as any)?.pricing_mode === "package") {
+    const result=await supabase.from("season_signups").select("id,player_id,effective_from,cancelled_on").eq("season_id",session.season_id);
+    if(result.error) throw new Error(result.error.message);
+    signups=result.data??[];
+  }
+  const pricing:any=session?.seasons;
   const isAdmin = hasPermission(profile?.role, "manage_all");
   const canManageSessionActivity = hasPermission(profile?.role, "manage_attendance");
   const chargeByPlayerId = new Map((charges ?? []).map((charge: any) => [charge.player_id, charge]));
@@ -62,10 +70,10 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
             {session?.name ? <span>{session.session_date}</span> : null}
             <span>{(session as any)?.seasons?.name}</span>
             <span>{(session as any)?.playgrounds?.name ?? session?.location ?? "-"}</span>
-            <span>{session?.price_per_session == null ? "Season default price" : `${money(session.price_per_session)} session price`}</span>
+            <span>{pricing?.pricing_mode === "package" ? `Slot ${session.package_session_number}: member ${(session.package_session_number ? money(packageSessionAmount(Number(pricing.member_package_amount),pricing.total_planned_sessions,session.package_session_number)) : "unassigned")} / drop-in ${money(pricing.drop_in_rate)}` : session?.price_per_session == null ? "Season default price" : `${money(session.price_per_session)} session price`}</span>
             {session?.status ? <StatusBadge status={session.status} /> : null}
           </div>
-          {isAdmin ? (
+          {isAdmin && pricing?.pricing_mode !== "package" ? (
             <form action={updateSessionPrice} className="mt-4 flex max-w-sm gap-2">
               <input name="session_id" type="hidden" value={id} />
               <input
@@ -164,7 +172,8 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
           <DataTable rows={attendance ?? []} columns={[
             { header: "Player", cell: (row: any) => row.players?.display_name ?? "-" },
             { header: "Status", cell: (row) => <StatusBadge status={row.status} /> },
-            { header: "Charge", cell: (row: any) => chargeSummary(chargeByPlayerId.get(row.player_id), session) },
+            { header: "Rate", cell: (row:any) => seasonRateLabel(chargeByPlayerId.get(row.player_id)?.rate_kind ?? resolvePlayerRate(session,row.player_id,signups).rate_kind) },
+            { header: "Charge", cell: (row: any) => chargeSummary(chargeByPlayerId.get(row.player_id), session, resolvePlayerRate(session,row.player_id,signups).amount) },
             { header: "Waiver", cell: (row: any) => waiverSummary(chargeByPlayerId.get(row.player_id)) },
             { header: "Notes", cell: (row) => row.notes ?? "-" }
           ]} />
@@ -366,8 +375,8 @@ function signed(value: number) {
   return value > 0 ? `+${value}` : String(value);
 }
 
-function chargeSummary(charge: any, session: any) {
-  const originalAmount = Number(charge?.original_amount ?? charge?.amount ?? session?.price_per_session ?? session?.seasons?.price_per_session ?? 0);
+function chargeSummary(charge: any, session: any, resolvedAmount?: number) {
+  const originalAmount = Number(charge?.original_amount ?? charge?.amount ?? resolvedAmount ?? session?.price_per_session ?? session?.seasons?.price_per_session ?? 0);
   const netAmount = Number(charge?.amount ?? originalAmount);
   if (!charge) return `${money(originalAmount)} pending`;
   if (Number(charge.waiver_amount ?? 0) > 0) return `${money(netAmount)} of ${money(originalAmount)}`;

@@ -25,7 +25,8 @@ export default async function NewSessionPage() {
         <input className="input" name="location" placeholder="New playground name or location" />
         <input className="input" name="start_time" type="time" />
         <input className="input" name="end_time" type="time" />
-        <input className="input" name="price_per_session" placeholder="Session price override" step="0.01" type="number" />
+        <label className="grid gap-1 text-sm">Package session number (optional for chronological creation)<input className="input" name="package_session_number" type="number" min="1" /></label>
+        <input className="input" name="price_per_session" placeholder="Legacy season price override" step="0.01" type="number" />
         <select className="input" name="status"><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select>
         <textarea className="input min-h-24" name="notes" placeholder="Notes" />
         <button className="btn-primary w-fit">Save</button>

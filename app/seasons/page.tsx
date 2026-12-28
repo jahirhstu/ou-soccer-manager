@@ -30,7 +30,7 @@ export default async function SeasonsPage({
         { header: "Status", cell: (row) => <StatusBadge status={row.status} /> },
         { header: "Dates", cell: (row) => `${row.start_date ?? "-"} to ${row.end_date ?? "-"}` },
         { header: "Planned", cell: (row) => row.total_planned_sessions ?? "-" },
-        { header: "Price", cell: (row) => money(row.price_per_session) }
+        { header: "Price", cell: (row) => row.pricing_mode === "package" ? `${money(row.member_package_amount)} package / ${money(row.drop_in_rate)} drop-in` : money(row.price_per_session) }
       ]} />
     </AppShell>
   );

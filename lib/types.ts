@@ -77,6 +77,9 @@ export type Season = {
   start_date: string | null;
   end_date: string | null;
   total_planned_sessions: number | null;
+  pricing_mode?: "legacy" | "package";
+  member_package_amount?: number | null;
+  drop_in_rate?: number | null;
   price_per_session: number;
   status: SeasonStatus;
   notes: string | null;
@@ -92,6 +95,7 @@ export type Session = {
   location: string | null;
   start_time: string | null;
   end_time: string | null;
+  package_session_number?: number | null;
   price_per_session: number | null;
   status: SessionStatus;
   notes: string | null;

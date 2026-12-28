@@ -1,3 +1,4 @@
+import { SeasonChargeBreakdown } from "@/components/SeasonChargeBreakdown";
 import Link from 'next/link';
 import { FinancialLedger } from '@/components/FinancialLedger';
 import { getScopedPath } from '@/lib/tenant-server';
@@ -41,6 +42,7 @@ export default async function FinancialReport({ searchParams }: { searchParams: 
     <p className="mb-3 text-sm text-slate-600">Each event shows all three running balances. Cash Balance is money held. Current Club Balance sets aside unused player funds; Projected Club Surplus also includes posted upcoming fees. Non-cash events change player funds without moving cash.</p>
     <p className="mb-3 text-xs text-slate-500">Historical figures use currently stored records and effective dates. Deleted records and previous versions of edited charges cannot be reconstructed. Credits are calculated separately for each player and season.</p>
     <FinancialLedger report={report} />
+    {filters.season && <SeasonChargeBreakdown seasonId={filters.season}/>}
     {(Number(report.dashboard_current_difference ?? 0)!==0 || Number(report.dashboard_projected_difference ?? 0)!==0) && <p role="status" className="mt-3 text-sm text-amber-800">Today’s dashboard differs from this dated report: Current Club Balance difference {amount(report.dashboard_current_difference ?? 0)}; Projected Club Surplus difference {amount(report.dashboard_projected_difference ?? 0)}. Check future-dated records, payment adjustments, and charge posting dates.</p>}
     <nav aria-label="Cash report pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><p>Showing {report.count ? (report.page-1)*filters.pageSize+1 : 0}–{Math.min(report.page*filters.pageSize,report.count)} of {report.count} events</p><div className="flex max-w-full flex-wrap items-center gap-3">{report.page > 1 ? <Link className="btn-secondary" href={pageHref(report.page-1)}>Previous</Link> : <span aria-disabled="true" className="text-slate-400">Previous</span>}<span>Page {report.page} of {pages}</span>{report.page < pages ? <Link className="btn-secondary" href={pageHref(report.page+1)}>Next</Link> : <span aria-disabled="true" className="text-slate-400">Next</span>}</div></nav>
     </div>

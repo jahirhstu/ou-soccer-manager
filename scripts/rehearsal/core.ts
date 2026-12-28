@@ -27,7 +27,7 @@ export async function checksums(query:Query,protectedOnly=false) {
   const tables=protectedOnly?protectedTables:(await query("select tablename from pg_tables where schemaname='public' order by tablename")).map(r=>String(r.tablename));
   const output:Record<string,unknown>={};
   for(const table of tables) {
-    const exclusions=protectedOnly?" - array['program_id','updated_at']::text[]":'';
+    const exclusions=protectedOnly?" - array['program_id','updated_at','pricing_mode','member_package_amount','drop_in_rate','package_session_number','rate_kind','signup_id']::text[]":'';
     output[table]=(await query(`select count(*)::text count,md5(coalesce(string_agg(h,'' order by h),'')) hash from
       (select md5((to_jsonb(t)${exclusions})::text) h from public.${quoteId(table)} t) rows`))[0];
   }

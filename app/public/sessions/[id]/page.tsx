@@ -53,10 +53,13 @@ export default async function PublicSessionDetailPage({ params }: { params: Prom
   const supabase = await createSupabaseServerClient();
   const tenantSlug = await getRequestTenantSlug();
   const programSlug = await getRequestProgramSlug();
-  const [{ data, error }, profile] = await Promise.all([
+  const [{ data, error }, profile, {data:rateRows,error:rateError}] = await Promise.all([
     supabase.rpc("scoped_public_session_detail", { p_organization_slug: tenantSlug, p_program_slug: programSlug || null, p_session_id: id }),
-    getCurrentProfile()
+    getCurrentProfile(),
+    supabase.rpc("scoped_public_session_rates",{p_organization_slug:tenantSlug,p_program_slug:programSlug||null})
   ]);
+  if(rateError) throw new Error(rateError.message);
+  const rates=(Array.isArray(rateRows)?rateRows:[]).find((r:any)=>r.session_id===id);
   const showReturnLink = hasPermission(profile?.role, "manage_attendance");
   const canManageSessionActivity = hasPermission(profile?.role, "manage_attendance");
 
@@ -94,7 +97,7 @@ export default async function PublicSessionDetailPage({ params }: { params: Prom
             {session?.name ? <span>{session.sessionDate}</span> : null}
             <span>{session?.seasonName ?? "-"}</span>
             <span>{session?.playgroundName ?? session?.location ?? "-"}</span>
-            <span>{session?.pricePerSession == null ? "Season default price" : `${money(numberValue(session.pricePerSession))} session price`}</span>
+            <span>{rates?.pricing_mode === "package" ? `Member ${rates.member_rate == null ? "—" : money(Number(rates.member_rate))} / drop-in ${money(Number(rates.drop_in_rate))}` : session?.pricePerSession == null ? "Season default price" : `${money(numberValue(session.pricePerSession))} session price`}</span>
             {session?.status ? <StatusBadge status={session.status} /> : null}
           </div>
           <div className="mt-4 flex flex-wrap gap-2">

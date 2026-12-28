@@ -1,3 +1,4 @@
+import { signupApplies } from "./season-pricing";
 import { applySignupAllocation, previewSignupAllocation, type SignupAllocationContext } from "./signup-allocation";
 export { applySignupAllocation } from "./signup-allocation";
 import { createHash } from 'node:crypto';
@@ -108,13 +109,13 @@ async function identityScope(db: DB, run: SignupRun) {
   const [players, aliases, imports] = await Promise.all([
     db.from('players').select('id,display_name').eq('organization_id', run.organization_id).limit(1000),
     db.from('player_aliases').select('player_id,alias_name').eq('organization_id', run.organization_id).limit(1000),
-    db.from('whatsapp_imports').select('parsed_json').eq('organization_id', run.organization_id).eq('program_id', run.configuration.program_id).eq('season_id', run.configuration.season_id).eq('status', 'confirmed').eq('parsed_json->>importType', 'season_signup').limit(1000)
+    db.from('season_signups').select('id,player_id,effective_from,cancelled_on').eq('organization_id', run.organization_id).eq('program_id', run.configuration.program_id).eq('season_id', run.configuration.season_id).limit(1000)
   ]);
   for (const result of [players, aliases, imports]) if (result.error) throw new Error(result.error.message);
   if ([players, aliases, imports].some(result => (result.data?.length ?? 0) >= 1000)) throw new Error('Identity scope exceeds the safe review limit');
-  if (!imports.data?.length) throw new Error('No confirmed season signup roster exists for the configured season');
+  if (!imports.data?.length) throw new Error('No season signups exist for the configured season');
   const members = new Set<string>();
-  for (const row of imports.data) for (const player of row.parsed_json?.players ?? []) if (player.matchedPlayerId) members.add(player.matchedPlayerId);
+  for (const row of imports.data) if (signupApplies(row, run.target_date)) members.add(row.player_id);
   if (!members.size) throw new Error('Season signup roster has no reviewed player identities');
   return { players: players.data ?? [], aliases: aliases.data ?? [], members };
 }
