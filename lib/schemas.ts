@@ -26,6 +26,11 @@ export const seasonSchema = z.object({
   notes: z.string().optional().nullable()
 });
 
+export const sessionRateOverrideSchema = z.preprocess(
+  value => value == null || (typeof value === "string" && value.trim() === "") ? null : value,
+  z.coerce.number().finite().min(0).max(99999999.99).multipleOf(0.01).nullable()
+);
+
 export const sessionSchema = z.object({
   season_id: z.string().uuid(),
   program_id: z.preprocess((value) => (value === "" || value == null ? undefined : value), z.string().uuid().optional()),
@@ -37,6 +42,8 @@ export const sessionSchema = z.object({
   start_time: z.string().optional().nullable(),
   end_time: z.string().optional().nullable(),
   price_per_session: optionalNumber,
+  member_rate_override: sessionRateOverrideSchema,
+  drop_in_rate_override: sessionRateOverrideSchema,
   status: z.enum(["scheduled", "completed", "cancelled"]).default("scheduled"),
   notes: z.string().optional().nullable()
 });

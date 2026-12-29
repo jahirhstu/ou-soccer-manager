@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { SignupRun } from "../signup-import-service";
 import { revalidatePath } from "next/cache";
 import { whatsappParser } from "../parsers";
-import { whatsappInputSchema } from "../schemas";
+import { whatsappInputSchema, sessionRateOverrideSchema } from "../schemas";
 import { hasPermission } from "../permissions";
 import { createSupabaseServerClient, getCurrentProfile, getCurrentProgram } from "../supabase/server";
 import { requireEnabledProgramModule } from "../program-access";
@@ -75,6 +75,7 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
       seasonId: formData.get("seasonId") || undefined,
       sessionId: formData.get("sessionId") || undefined
     });
+    importedSessionRateOverrides(formData);
     const parsed = JSON.parse(String(formData.get("parsedJson")));
     sanitizeParsedNames(parsed);
     applyDropoutAttendanceOverrides(parsed);
@@ -341,7 +342,7 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
       }
       const sessionsCovered =
         (Number.isFinite(parsedSessionsCovered) && parsedSessionsCovered > 0 ? parsedSessionsCovered : null) ??
-        (parsed.importType === "session_update" && pricing?.session.seasons?.pricing_mode !== "package" ? sessionsCoveredFromAmount(paymentAmount, sessionPrice) : null);
+        (parsed.importType === "session_update" && !pricing?.tieredPricing ? sessionsCoveredFromAmount(paymentAmount, sessionPrice) : null);
       const paymentRow = await importPaymentOnce({
         supabase,
         seasonId: targetSeasonId,
@@ -673,13 +674,14 @@ async function resolveTargetSessionId({
     if (!sessionDate) throw new Error("Parsed session needs a date before it can be updated.");
     const duration = formValue(formData, "createSessionDuration");
     const updatePayload: Record<string, unknown> = {
+      ...importedSessionRateOverrides(formData),
       playground_id: preserve ? current.data.playground_id : playground?.id ?? null,
       name: formValue(formData, "createSessionName") || importedSessionName(sessionDate),
       session_date: sessionDate,
       location: preserve ? current.data.location : playground?.name ?? location,
       start_time: normalizeImportedTime(nullableFormValue(formData, "createSessionStartTime")) ?? null,
       end_time: normalizeImportedTime(nullableFormValue(formData, "createSessionEndTime")) ?? null,
-      price_per_session: numberValue(formData, "createSessionPricePerSession") ?? null,
+      ...(formData.has("createSessionPricePerSession") ? {price_per_session: numberValue(formData, "createSessionPricePerSession") ?? null} : {}),
       ...(numberValue(formData, "createSessionPackageNumber") != null ? {package_session_number: numberValue(formData, "createSessionPackageNumber")} : {})
     };
     if (seasonId) updatePayload.season_id = seasonId;
@@ -711,6 +713,7 @@ async function resolveTargetSessionId({
       end_time: normalizeImportedTime(formData.has("createSessionEndTime") ? nullableFormValue(formData, "createSessionEndTime") : parsed.session?.endTime) ?? null,
       price_per_session: numberValue(formData, "createSessionPricePerSession") ?? parsed.session?.pricePerSession ?? null,
       package_session_number: numberValue(formData, "createSessionPackageNumber") ?? null,
+      ...importedSessionRateOverrides(formData),
       status: "scheduled",
       notes: duration ? `Duration: ${duration}. Created from WhatsApp import.` : "Created from WhatsApp import",
       created_by: actorId
@@ -719,6 +722,13 @@ async function resolveTargetSessionId({
     .single();
   if (error) throw new Error(error.message);
   return data.id;
+}
+
+function importedSessionRateOverrides(formData: FormData) {
+  const values: Record<string, number | null> = {};
+  if (formData.has("createSessionMemberRateOverride")) values.member_rate_override = sessionRateOverrideSchema.parse(formData.get("createSessionMemberRateOverride"));
+  if (formData.has("createSessionDropInRateOverride")) values.drop_in_rate_override = sessionRateOverrideSchema.parse(formData.get("createSessionDropInRateOverride"));
+  return values;
 }
 
 function formValue(formData: FormData, key: string) {

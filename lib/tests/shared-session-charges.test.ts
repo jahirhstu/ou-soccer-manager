@@ -113,3 +113,26 @@ it('imports inferred payments using each player rate and preserves package confi
  expect(records.seasons[0]).toMatchObject({name:'Winter',total_planned_sessions:9,member_package_amount:77});
  expect(records.payments.every(c=>c.sessions_covered==null)).toBe(true);
 });
+
+it('saves explicit session overrides and uses them for inferred payments and new charges',async()=>{
+ packageFixture();records.attendance=[];records.payments=[];
+ const raw='Date: November 29, 2099\nPlayers\n1. Wali Sent\n2. Habib Sent';
+ const form=new FormData();form.set('rawText',raw);form.set('seasonId',season);form.set('sessionId',session);
+ form.set('createSessionMemberRateOverride','7');form.set('createSessionDropInRateOverride','12');
+ form.set('parsedJson',JSON.stringify({rawText:raw,importType:'session_update',confidence:'high',session:{date:'2099-11-29'},players:[{name:'Wali'},{name:'Habib'}],attendance:[{playerName:'Wali',status:'confirmed'},{playerName:'Habib',status:'confirmed'}],payments:[{playerName:'Wali',note:'Sent',amountSource:'inferred_session_price'},{playerName:'Habib',note:'Sent',amountSource:'inferred_session_price'}],teams:[],matches:[],goals:[],dropouts:[],warnings:[]}));
+ form.set('match_Wali','one');form.set('match_Habib','two');
+ const context={client:importMemoryDB(records) as any,profile:{id:'admin',role:'admin' as const,organization_id:'org'},program:{id:'program'}};
+ expect((await confirmWhatsAppImport(null,form,context)).error).toBeUndefined();
+ expect(records.sessions[0]).toMatchObject({member_rate_override:7,drop_in_rate_override:12,price_per_session:13});
+ expect(records.payments.map(p=>p.amount)).toEqual([7,12]);expect(records.session_player_charges.map(c=>c.amount)).toEqual([7,12]);
+ form.delete('createSessionMemberRateOverride');form.delete('createSessionDropInRateOverride');
+ expect((await confirmWhatsAppImport(null,form,context)).error).toBeUndefined();
+ expect(records.sessions[0]).toMatchObject({member_rate_override:7,drop_in_rate_override:12,price_per_session:13});
+ expect(records.payments).toHaveLength(2);expect(records.session_player_charges).toHaveLength(2);
+});
+it('uses per-player overrides in an otherwise legacy season',async()=>{
+ records.sessions[0].member_rate_override=6;records.sessions[0].drop_in_rate_override=11;
+ records.season_signups=[{id:'member-one',season_id:season,player_id:'one',effective_from:'2099-01-01'}];
+ records.attendance[1].status='confirmed';await usage();
+ expect(records.session_player_charges.map(c=>[c.amount,c.rate_kind])).toEqual([[6,'member'],[11,'drop_in']]);
+});

@@ -97,7 +97,7 @@ export default async function PublicSessionDetailPage({ params }: { params: Prom
             {session?.name ? <span>{session.sessionDate}</span> : null}
             <span>{session?.seasonName ?? "-"}</span>
             <span>{session?.playgroundName ?? session?.location ?? "-"}</span>
-            <span>{rates?.pricing_mode === "package" ? `Member ${rates.member_rate == null ? "—" : money(Number(rates.member_rate))} / drop-in ${money(Number(rates.drop_in_rate))}` : session?.pricePerSession == null ? "Season default price" : `${money(numberValue(session.pricePerSession))} session price`}</span>
+            <span>{(rates?.pricing_mode === "package" || rates?.pricing_mode === "session_override") ? `Member ${rates.member_rate == null ? "—" : money(Number(rates.member_rate))} / drop-in ${money(Number(rates.drop_in_rate))}` : session?.pricePerSession == null ? "Season default price" : `${money(numberValue(session.pricePerSession))} session price`}</span>
             {session?.status ? <StatusBadge status={session.status} /> : null}
           </div>
           <div className="mt-4 flex flex-wrap gap-2">

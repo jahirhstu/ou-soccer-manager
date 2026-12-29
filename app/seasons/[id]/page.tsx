@@ -1,3 +1,4 @@
+import { SessionRateSummary } from "@/components/SessionRateSummary";
 import { saveSeasonSignup, cancelSeasonSignup, configureSeasonPackage } from "@/lib/actions/season-signups";
 import { packageSessionAmount, seasonRateLabel } from "@/lib/season-pricing";
 import { DataTable } from "@/components/DataTable";
@@ -69,7 +70,7 @@ export default async function SeasonDetailPage({ params }: { params: Promise<{ i
             <label className="grid gap-1 text-sm">Drop-in per session<input className="input" name="drop_in_rate" type="number" min="0" step="0.01" defaultValue={season?.drop_in_rate ?? ""} required/></label>
             <button className="btn-primary">Configure package pricing</button>
           </form>
-          {season?.pricing_mode === "package" && <p className="text-sm">Member allocation: {Array.from({length:season.total_planned_sessions},(_,i)=>money(packageSessionAmount(Number(season.member_package_amount),season.total_planned_sessions,i+1))).join(" + ")} = {money(season.member_package_amount)}</p>}
+          {season?.pricing_mode === "package" && <p className="text-sm">Default member allocation before session overrides: {Array.from({length:season.total_planned_sessions},(_,i)=>money(packageSessionAmount(Number(season.member_package_amount),season.total_planned_sessions,i+1))).join(" + ")} = {money(season.member_package_amount)}</p>}
         </section>}
         <section className="grid gap-3">
           <h2 className="section-title">Session charges by rate</h2>
@@ -85,7 +86,7 @@ export default async function SeasonDetailPage({ params }: { params: Promise<{ i
           <DataTable rows={sessions ?? []} columns={[
             { header: "Date", cell: (row) => row.session_date },
             { header: "Playground", cell: (row: any) => row.playgrounds?.name ?? row.location ?? "-" },
-            { header: "Price", cell: (row) => season?.pricing_mode === "package" ? `Slot ${row.package_session_number ?? "—"}: member ${row.package_session_number ? money(packageSessionAmount(Number(season.member_package_amount),season.total_planned_sessions,row.package_session_number)) : "—"} / drop-in ${money(season.drop_in_rate)}` : row.price_per_session == null ? "Season default" : money(row.price_per_session) },
+            { header: "Price", cell: (row:any) => <SessionRateSummary session={{...row,seasons:season}}/> },
             { header: "Status", cell: (row) => <StatusBadge status={row.status} /> }
           ]} />
         </section>

@@ -41,7 +41,7 @@ export default async function PublicSessionsPage({
   ]);
   if(rateError) throw new Error(rateError.message);
   const showReturnLink = hasPermission(profile?.role, "manage_attendance");
-  const rates=new Map<string,any>((Array.isArray(rateRows)?rateRows:[]).filter((r:any)=>r.pricing_mode === "package").map((r:any)=>[r.session_id,r]));
+  const rates=new Map<string,any>((Array.isArray(rateRows)?rateRows:[]).filter((r:any)=>(r.pricing_mode === "package" || r.pricing_mode === "session_override")).map((r:any)=>[r.session_id,r]));
   const rows = sortRows((data ?? []).map((row:any)=>({...row,...rates.get(row.id)})) as PublicSessionRow[], sortKey(filters.sort));
 
   return (
@@ -73,7 +73,7 @@ export default async function PublicSessionsPage({
             { header: "Name", cell: (row) => row.name ?? "-" },
             { header: "Season", cell: (row) => row.season_name ?? "-" },
             { header: "Playground", cell: (row) => row.playground_name ?? row.location ?? "-" },
-            { header: "Price", cell: (row) => row.pricing_mode === "package" ? `Member ${row.member_rate == null ? "—" : money(Number(row.member_rate))} / drop-in ${money(Number(row.drop_in_rate))}` : row.price_per_session == null ? "Season default" : money(numberValue(row.price_per_session)) },
+            { header: "Price", cell: (row) => (row.pricing_mode === "package" || row.pricing_mode === "session_override") ? `Member ${row.member_rate == null ? "—" : money(Number(row.member_rate))} / drop-in ${money(Number(row.drop_in_rate))}` : row.price_per_session == null ? "Season default" : money(numberValue(row.price_per_session)) },
             { header: "Status", cell: (row) => row.status ? <StatusBadge status={row.status} /> : "-" }
           ]}
           empty={error ? "No sessions available until the migration is applied." : "No sessions yet."}

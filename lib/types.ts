@@ -95,6 +95,8 @@ export type Session = {
   location: string | null;
   start_time: string | null;
   end_time: string | null;
+  member_rate_override?: number | null;
+  drop_in_rate_override?: number | null;
   package_session_number?: number | null;
   price_per_session: number | null;
   status: SessionStatus;

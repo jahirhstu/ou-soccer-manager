@@ -1,4 +1,4 @@
-import { packageSessionAmount } from "@/lib/season-pricing";
+import { SessionRateSummary } from "@/components/SessionRateSummary";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { AppShell } from "../(shell)";
@@ -39,7 +39,7 @@ export default async function SessionsPage({
         { header: "Program", cell: (row: any) => row.programs?.name ?? "-" },
         { header: "Season", cell: (row: any) => row.seasons?.name ?? "-" },
         { header: "Playground", cell: (row: any) => row.playgrounds?.name ?? row.location ?? "-" },
-        { header: "Price", cell: (row:any) => row.seasons?.pricing_mode === "package" ? `Member ${row.package_session_number ? money(packageSessionAmount(Number(row.seasons.member_package_amount),row.seasons.total_planned_sessions,row.package_session_number)) : "—"} / drop-in ${money(row.seasons.drop_in_rate)}` : row.price_per_session == null ? "Season default" : money(row.price_per_session) },
+        { header: "Price", cell: (row:any) => <SessionRateSummary session={row}/> },
         { header: "Status", cell: (row) => <StatusBadge status={row.status} /> }
       ]} />
     </AppShell>

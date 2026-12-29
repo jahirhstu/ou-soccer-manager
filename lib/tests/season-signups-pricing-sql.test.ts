@@ -55,6 +55,7 @@ beforeAll(async()=>{
   await db.exec(readFileSync('supabase/migrations/126_explicit_season_signups.sql','utf8'));
   membershipSnapshot=await summary();
   await db.exec(readFileSync('supabase/migrations/127_season_package_pricing.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/128_session_rate_overrides.sql','utf8'));
 },60000);
 beforeEach(async()=>{await db.exec('begin');});
 afterEach(async()=>{await db.exec('rollback');});
@@ -187,4 +188,73 @@ it('releases an uncharged cancelled slot safely and never charges a cancelled pa
 it('rejects a stale shared-price charge instead of silently overcharging a member',async()=>{
   await configure();await enroll();const sid=await session();
   await expect(db.query("insert into session_player_charges(organization_id,program_id,season_id,session_id,player_id,amount,original_amount,source) values($1,$2,$3,$4,$5,8.60,8.60,'manual')",[org,program,winter,sid,member])).rejects.toThrow('pricing changed');
+});
+it('uses independent member/drop-in session overrides in package seasons',async()=>{
+  await configure();await enroll();const sid=await session();
+  await db.query('update sessions set member_rate_override=7,drop_in_rate_override=12 where id=$1',[sid]);
+  const row=(await db.query<{member:string;guest:string}>('select session_rate_amount($1,$2) member,session_rate_amount($1,$3) guest',[sid,member,guest])).rows[0];
+  expect(Number(row.member)).toBe(7);expect(Number(row.guest)).toBe(12);
+  const other=await session(2);
+  expect(Number((await db.query<{amount:string}>('select session_rate_amount($1,$2) amount',[other,member])).rows[0].amount)).toBe(8.56);
+});
+it('inherits the other rate when only one override is configured, including zero',async()=>{
+  await configure();await enroll();const sid=await session();
+  await db.query('update sessions set member_rate_override=0 where id=$1',[sid]);
+  expect(Number((await db.query<{a:string}>('select session_rate_amount($1,$2) a',[sid,member])).rows[0].a)).toBe(0);
+  expect(Number((await db.query<{a:string}>('select session_rate_amount($1,$2) a',[sid,guest])).rows[0].a)).toBe(10);
+  await db.query('update sessions set member_rate_override=null,drop_in_rate_override=0 where id=$1',[sid]);
+  expect(Number((await db.query<{a:string}>('select session_rate_amount($1,$2) a',[sid,member])).rows[0].a)).toBe(8.56);
+  expect(Number((await db.query<{a:string}>('select session_rate_amount($1,$2) a',[sid,guest])).rows[0].a)).toBe(0);
+});
+it('supports member-specific overrides in legacy seasons using the same signup eligibility',async()=>{
+  await enroll();const sid=await session();
+  await db.query('update sessions set price_per_session=11,member_rate_override=6 where id=$1',[sid]);
+  const row=(await db.query<{member:string;guest:string}>('select session_rate_amount($1,$2) member,session_rate_amount($1,$3) guest',[sid,member,guest])).rows[0];
+  expect(Number(row.member)).toBe(6);expect(Number(row.guest)).toBe(11);
+  await db.query('update sessions set member_rate_override=null,drop_in_rate_override=14 where id=$1',[sid]);
+  expect(Number((await db.query<{a:string}>('select session_rate_amount($1,$2) a',[sid,member])).rows[0].a)).toBe(11);
+});
+it('native completion and all monetary reports use the session override snapshots',async()=>{
+  await configure();await enroll();const sid=await session();
+  await db.query('update sessions set member_rate_override=7,drop_in_rate_override=12 where id=$1',[sid]);
+  for(const player of [member,guest])await db.query("insert into attendance(organization_id,program_id,session_id,player_id,status) values($1,$2,$3,$4,'confirmed')",[org,program,sid,player]);
+  await db.query('select mobile_session_operation($1,$2,$3,$4,$5)',[program,sid,'complete',id(701),{}]);
+  const charges=(await db.query<{player_id:string;amount:string;rate_kind:string}>('select player_id,amount,rate_kind from session_player_charges where session_id=$1 order by player_id',[sid])).rows;
+  expect(charges.map(c=>[Number(c.amount),c.rate_kind])).toEqual([[7,'member'],[12,'drop_in']]);
+  const rows=(await db.query<{player_id:string;estimated_used_amount:string}>('select player_id,estimated_used_amount from public_player_report() where season_id=$1 order by player_id',[winter])).rows;
+  expect(rows.map(r=>Number(r.estimated_used_amount))).toEqual([7,12]);
+});
+it('locks overrides after a charge is posted and allows an unchanged import retry',async()=>{
+  await configure();await enroll();const sid=await session();
+  await db.query('update sessions set member_rate_override=7,drop_in_rate_override=12 where id=$1',[sid]);
+  await db.query("insert into session_player_charges(organization_id,program_id,season_id,session_id,player_id,amount,original_amount,waiver_amount,source) values($1,$2,$3,$4,$5,7,7,0,'manual')",[org,program,winter,sid,member]);
+  await db.query('update sessions set member_rate_override=7,drop_in_rate_override=12 where id=$1',[sid]);
+  await expect(db.query('update sessions set drop_in_rate_override=13 where id=$1',[sid])).rejects.toThrow('locked after charges');
+});
+it('publishes override rates and keeps an audit trail for rate changes',async()=>{
+  await configure();const sid=await session();
+  await db.query('update sessions set member_rate_override=7,drop_in_rate_override=12 where id=$1',[sid]);
+  const row=(await db.query<{pricing_mode:string;member_rate:string;drop_in_rate:string}>("select * from scoped_public_session_rates('signup-test','soccer') where session_id=$1",[sid])).rows[0];
+  expect(row.pricing_mode).toBe('session_override');expect(Number(row.member_rate)).toBe(7);expect(Number(row.drop_in_rate)).toBe(12);
+  expect((await db.query<{n:number}>("select count(*)::integer n from audit_logs where action='session_rate_overrides_saved' and entity_id=$1",[sid])).rows[0].n).toBe(1);
+});
+it('rejects prices with fractional cents at the database boundary',async()=>{
+  await configure();const sid=await session();
+  await expect(db.query('update sessions set member_rate_override=7.001 where id=$1',[sid])).rejects.toThrow();
+});
+it('does not allow adding overrides to an already charged legacy session',async()=>{
+  await expect(db.query('update sessions set member_rate_override=6 where id=$1',[historical])).rejects.toThrow('locked after charges');
+});
+it('also locks the inherited legacy base rate once a tiered session has posted fees',async()=>{
+  await enroll();const sid=await session();
+  await db.query('update sessions set member_rate_override=6 where id=$1',[sid]);
+  await db.query("insert into session_player_charges(organization_id,program_id,season_id,session_id,player_id,amount,original_amount,waiver_amount,source) values($1,$2,$3,$4,$5,6,6,0,'manual')",[org,program,winter,sid,member]);
+  await expect(db.query('update sessions set price_per_session=14 where id=$1',[sid])).rejects.toThrow('locked after charges');
+});
+it('creates a new package session with both overrides, automatic numbering and an audit record',async()=>{
+  await configure();await enroll();const sid=id(902);
+  await db.query("insert into sessions(id,organization_id,program_id,season_id,session_date,member_rate_override,drop_in_rate_override) values($1,$2,$3,$4,'2027-01-03',7,12)",[sid,org,program,winter]);
+  const row=(await db.query<{package_session_number:number;member:string;guest:string}>('select package_session_number,session_rate_amount(id,$2) member,session_rate_amount(id,$3) guest from sessions where id=$1',[sid,member,guest])).rows[0];
+  expect(row.package_session_number).toBe(1);expect(Number(row.member)).toBe(7);expect(Number(row.guest)).toBe(12);
+  expect((await db.query<{n:number}>("select count(*)::integer n from audit_logs where action='session_rate_overrides_saved' and entity_id=$1",[sid])).rows[0].n).toBe(1);
 });

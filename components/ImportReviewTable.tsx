@@ -11,6 +11,7 @@ import { money } from "@/lib/utils";
 import { PlayerSelect } from "./FormControls";
 import { importIdentityCandidates } from "@/packages/contracts/src/import-identity";
 
+type RateOverrides = Partial<Pick<Session,"member_rate_override"|"drop_in_rate_override"|"price_per_session">>;
 type SessionWithPlayground = Session & { playgrounds?: { name?: string | null } | null };
 type PlayerReportRow = {
   player_id: string;
@@ -120,6 +121,14 @@ export function ImportReviewTable({
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
   const [slotEdit, setSlotEdit] = useState<{key:string;value:string} | null>(null);
   const slotKey = `${selectedSeasonId}:${selectedSessionId}`;
+  const [rateEdit,setRateEdit]=useState<{key:string;member:string;dropIn:string}|null>(null);
+  const memberInput=rateEdit?.key===slotKey ? rateEdit.member : String(selectedSession?.member_rate_override??"");
+  const dropInInput=rateEdit?.key===slotKey ? rateEdit.dropIn : String(selectedSession?.drop_in_rate_override??"");
+  const [legacyPriceEdit,setLegacyPriceEdit]=useState<{key:string;value:string}|null>(null);
+  const legacyPriceInput=legacyPriceEdit?.key===slotKey ? legacyPriceEdit.value : String(selectedSession ? selectedSession.price_per_session??"" : parsed?.session?.pricePerSession??"");
+  const rateOverrides:RateOverrides={price_per_session:legacyPriceInput===""?null:Number(legacyPriceInput),member_rate_override:memberInput===""?null:Number(memberInput),drop_in_rate_override:dropInInput===""?null:Number(dropInInput)};
+  const ratesLocked=Boolean(selectedSession && sessionCharges.some(c=>c.session_id===selectedSession.id));
+
   const [dateEdit,setDateEdit] = useState<{key:string;value:string} | null>(null);
   const pricingDate = dateEdit?.key === slotKey ? dateEdit.value : selectedSession?.session_date ?? parsed?.session?.date ?? "";
   const packageSlot = slotEdit?.key === slotKey ? Number(slotEdit.value) : selectedSession?.package_session_number ?? Math.max(0,...sessions.filter(s=>s.season_id===selectedSeasonId).map(s=>s.package_session_number??0))+1;
@@ -283,6 +292,7 @@ export function ImportReviewTable({
             seasonSignups={seasonSignups}
             packageSlot={packageSlot}
             pricingDate={pricingDate}
+            rateOverrides={rateOverrides}
           />
           <details className="overflow-hidden rounded border border-amber-200 bg-amber-50" open>
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-amber-900">Review and fix parsed details</summary>
@@ -355,8 +365,17 @@ export function ImportReviewTable({
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Legacy session price override
-                  <input className="input bg-white" defaultValue={selectedSession?.price_per_session ?? parsed.session?.pricePerSession ?? ""} key={`session-price-${selectedSessionId}-${parsed.rawText.length}`} min="0" name="createSessionPricePerSession" placeholder="Optional" step="0.01" type="number" />
+                  <input className="input bg-white" value={legacyPriceInput} onChange={e=>setLegacyPriceEdit({key:slotKey,value:e.target.value})} min="0" name="createSessionPricePerSession" placeholder="Optional" step="0.01" type="number" disabled={selectedSeason?.pricing_mode === "package" || (ratesLocked && (selectedSession?.member_rate_override != null || selectedSession?.drop_in_rate_override != null))} />
                 </label>
+                <label className="grid gap-1 text-sm font-medium text-slate-700">
+                  Member price override
+                  <input className="input bg-white" name="createSessionMemberRateOverride" min="0" max="99999999.99" step="0.01" type="number" placeholder="Use normal member rate" disabled={ratesLocked} value={memberInput} onChange={e=>setRateEdit({key:slotKey,member:e.target.value,dropIn:dropInInput})}/>
+                </label>
+                <label className="grid gap-1 text-sm font-medium text-slate-700">
+                  Drop-in price override
+                  <input className="input bg-white" name="createSessionDropInRateOverride" min="0" max="99999999.99" step="0.01" type="number" placeholder="Use normal drop-in rate" disabled={ratesLocked} value={dropInInput} onChange={e=>setRateEdit({key:slotKey,member:memberInput,dropIn:e.target.value})}/>
+                </label>
+                <p className="text-xs text-slate-600 md:col-span-2">{ratesLocked ? "Session rates are locked because fees have already been posted." : "Blank uses the normal rate; 0 is free. Session overrides can change the package total. Other sessions are not rebalanced."}</p>
                 {selectedSeason?.pricing_mode === "package" && <label className="grid gap-1 text-sm font-medium text-slate-700">
                   Package session number (1–{selectedSeason.total_planned_sessions})
                   <input className="input bg-white" name="createSessionPackageNumber" type="number" min="1" max={selectedSeason.total_planned_sessions ?? undefined} required value={packageSlot || ""} onChange={e=>setSlotEdit({key:slotKey,value:e.target.value})}/>
@@ -663,7 +682,8 @@ function ImpactPreview({
   sessionCharges,
   seasonSignups = [],
   packageSlot,
-  pricingDate
+  pricingDate,
+  rateOverrides = {}
 }: {
   aliasesByName: Map<string, PlayerAlias>;
   ledgerEntries: LedgerEntryRow[];
@@ -682,6 +702,7 @@ function ImpactPreview({
   seasonSignups?: (RateSignup & {season_id:string})[];
   packageSlot?: number;
   pricingDate?: string;
+  rateOverrides?: RateOverrides;
 }) {
   const rows = buildImpactRows({
     aliasesByName,
@@ -700,7 +721,8 @@ function ImpactPreview({
     sessionCharges,
     seasonSignups,
     packageSlot,
-  pricingDate
+    pricingDate,
+    rateOverrides
   });
 
   return (
@@ -777,7 +799,8 @@ function buildImpactRows({
   sessionCharges,
   seasonSignups = [],
   packageSlot,
-  pricingDate
+  pricingDate,
+  rateOverrides = {}
 }: {
   aliasesByName: Map<string, PlayerAlias>;
   ledgerEntries: LedgerEntryRow[];
@@ -796,6 +819,7 @@ function buildImpactRows({
   seasonSignups?: (RateSignup & {season_id:string})[];
   packageSlot?: number;
   pricingDate?: string;
+  rateOverrides?: RateOverrides;
 }) {
 
   const names = new Set<string>();
@@ -812,11 +836,10 @@ function buildImpactRows({
       const match = resolvePreviewMatch(name, matchSelections, players, playersByName, aliasesByName, !requireExplicitIdentity);
       if (match.ignored) return null;
       const playerId = match.playerId;
-      let rate = {amount:Number(selectedSession?.price_per_session ?? parsed.session?.pricePerSession ?? selectedSeason?.price_per_session ?? 0),rate_kind:"legacy"};
-      if (selectedSeason?.pricing_mode === "package") {
-        try { rate = resolvePlayerRate({session_date:pricingDate ?? selectedSession?.session_date ?? parsed.session?.date ?? "",package_session_number:packageSlot,seasons:selectedSeason},playerId??"__new__",seasonSignups.filter(s=>s.season_id===seasonId)); }
-        catch { rate = {amount:0,rate_kind:"Select a valid package slot"}; }
-      }
+      let rate:{amount:number;rate_kind:string};
+      try {
+        rate=resolvePlayerRate({...selectedSession,session_date:pricingDate ?? selectedSession?.session_date ?? parsed.session?.date ?? "",price_per_session:selectedSession?.price_per_session ?? parsed.session?.pricePerSession,package_session_number:packageSlot,seasons:selectedSeason,...rateOverrides},playerId??"__new__",seasonSignups.filter(s=>s.season_id===seasonId));
+      } catch { rate={amount:0,rate_kind:"Select a valid package slot"}; }
       const snapshot = playerId && selectedSession ? sessionCharges.find(c=>c.session_id===selectedSession.id && c.player_id===playerId) : undefined;
       if (snapshot) rate={amount:Number(snapshot.amount),rate_kind:snapshot.rate_kind??"legacy"};
       const sessionPrice = rate.amount;

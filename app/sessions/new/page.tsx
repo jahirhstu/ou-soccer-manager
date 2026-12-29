@@ -27,6 +27,12 @@ export default async function NewSessionPage() {
         <input className="input" name="end_time" type="time" />
         <label className="grid gap-1 text-sm">Package session number (optional for chronological creation)<input className="input" name="package_session_number" type="number" min="1" /></label>
         <input className="input" name="price_per_session" placeholder="Legacy season price override" step="0.01" type="number" />
+        <fieldset className="grid gap-3 rounded border border-line p-3">
+          <legend className="px-1 text-sm font-semibold">Prices for this session (optional)</legend>
+          <p className="text-sm text-slate-600">Leave either field blank to use its normal season rate. Enter 0 for a free session. Overrides change this session only and can change the season package total; other sessions are not rebalanced.</p>
+          <label className="grid gap-1 text-sm">Member price override<input className="input" name="member_rate_override" type="number" min="0" max="99999999.99" step="0.01" placeholder="Use normal member rate" /></label>
+          <label className="grid gap-1 text-sm">Drop-in price override<input className="input" name="drop_in_rate_override" type="number" min="0" max="99999999.99" step="0.01" placeholder="Use normal drop-in rate" /></label>
+        </fieldset>
         <select className="input" name="status"><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select>
         <textarea className="input min-h-24" name="notes" placeholder="Notes" />
         <button className="btn-primary w-fit">Save</button>

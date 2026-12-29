@@ -115,3 +115,21 @@ it('previews the lower cent allocation for a later package slot',async()=>{
  expect(impactRow(html,'Habib')).toContain('8.55');expect(impactRow(html,'Habib')).not.toContain('8.60');
  expect(impactRow(html,'Wali')).toContain('10.00');
 });
+it('previews stored session overrides and exposes both optional input fields',async()=>{
+ Object.assign(records.seasons[0],{pricing_mode:'package',member_package_amount:77,total_planned_sessions:9,drop_in_rate:10,price_per_session:8.60});
+ records.signup_import_runs[0].configuration.capacity=2;records.signup_import_runs[0].session_id='custom-session';
+ records.sessions=[{id:'custom-session',season_id:'season',session_date:'2099-11-29',status:'scheduled',package_session_number:1,member_rate_override:7,drop_in_rate_override:12}];
+ const html=renderToStaticMarkup(await ImportPage({searchParams:Promise.resolve({signupRun:id})}));
+ expect(impactRow(html,'Habib')).toContain('7.00');expect(impactRow(html,'Wali')).toContain('12.00');
+ expect(html).toContain('name="createSessionMemberRateOverride"');expect(html).toContain('name="createSessionDropInRateOverride"');
+ expect(html).toContain('Other sessions are not rebalanced');
+});
+it('inherits the legacy season rate instead of a general message price for an existing session',async()=>{
+ Object.assign(records.seasons[0],{pricing_mode:'legacy',price_per_session:13});
+ records.signup_import_runs[0].configuration.capacity=2;records.signup_import_runs[0].session_id='custom-legacy';
+ records.sessions=[{id:'custom-legacy',season_id:'season',session_date:'2099-11-29',status:'scheduled',price_per_session:null,member_rate_override:6,drop_in_rate_override:null}];
+ const base=await mocks.parse();mocks.parse.mockResolvedValue({...base,session:{date:'2099-11-29',pricePerSession:99}});
+ const html=renderToStaticMarkup(await ImportPage({searchParams:Promise.resolve({signupRun:id})}));
+ expect(impactRow(html,'Habib')).toContain('6.00');expect(impactRow(html,'Wali')).toContain('13.00');
+ expect(impactRow(html,'Wali')).not.toContain('99.00');
+});

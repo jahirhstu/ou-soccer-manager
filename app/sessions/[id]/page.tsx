@@ -1,4 +1,5 @@
-import { packageSessionAmount, resolvePlayerRate, seasonRateLabel, type RateSignup } from "@/lib/season-pricing";
+import { SessionRateSummary } from "@/components/SessionRateSummary";
+import { sessionRateDefaults, resolvePlayerRate, seasonRateLabel, type RateSignup } from "@/lib/season-pricing";
 import { DataTable } from "@/components/DataTable";
 import { FixtureScheduleCard } from "@/components/FixtureScheduleCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -34,12 +35,11 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
     getCurrentProfile()
   ]);
   let signups: RateSignup[]=[];
-  if ((session?.seasons as any)?.pricing_mode === "package") {
+  if (session && sessionRateDefaults(session).tiered) {
     const result=await supabase.from("season_signups").select("id,player_id,effective_from,cancelled_on").eq("season_id",session.season_id);
     if(result.error) throw new Error(result.error.message);
     signups=result.data??[];
   }
-  const pricing:any=session?.seasons;
   const isAdmin = hasPermission(profile?.role, "manage_all");
   const canManageSessionActivity = hasPermission(profile?.role, "manage_attendance");
   const chargeByPlayerId = new Map((charges ?? []).map((charge: any) => [charge.player_id, charge]));
@@ -70,10 +70,10 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
             {session?.name ? <span>{session.session_date}</span> : null}
             <span>{(session as any)?.seasons?.name}</span>
             <span>{(session as any)?.playgrounds?.name ?? session?.location ?? "-"}</span>
-            <span>{pricing?.pricing_mode === "package" ? `Slot ${session.package_session_number}: member ${(session.package_session_number ? money(packageSessionAmount(Number(pricing.member_package_amount),pricing.total_planned_sessions,session.package_session_number)) : "unassigned")} / drop-in ${money(pricing.drop_in_rate)}` : session?.price_per_session == null ? "Season default price" : `${money(session.price_per_session)} session price`}</span>
+            <span><SessionRateSummary session={session}/></span>
             {session?.status ? <StatusBadge status={session.status} /> : null}
           </div>
-          {isAdmin && pricing?.pricing_mode !== "package" ? (
+          {isAdmin && !sessionRateDefaults(session).tiered ? (
             <form action={updateSessionPrice} className="mt-4 flex max-w-sm gap-2">
               <input name="session_id" type="hidden" value={id} />
               <input

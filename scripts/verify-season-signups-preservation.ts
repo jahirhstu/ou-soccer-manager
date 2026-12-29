@@ -18,8 +18,8 @@ async function main(){
     const snapshot=await db.begin('read only',async tx=>{
       const data:Record<string,unknown>={projectRef:ref};
       for(const table of historicalTables){
-        // The two migrations add columns with legacy defaults, not financial or sports edits.
-        const remove=table==='seasons'?['pricing_mode','member_package_amount','drop_in_rate']:table==='sessions'?['package_session_number']:table==='session_player_charges'?['rate_kind','signup_id']:[];
+        // Additive pricing metadata does not change existing financial or sports rows.
+        const remove=table==='seasons'?['pricing_mode','member_package_amount','drop_in_rate']:table==='sessions'?['package_session_number','member_rate_override','drop_in_rate_override']:table==='session_player_charges'?['rate_kind','signup_id']:[];
         const [row]=await tx.unsafe(`select count(*)::text count,md5(coalesce(string_agg(h,'' order by h),'')) hash from
           (select md5((to_jsonb(t)-$1::text[])::text) h from public."${table}" t) x`,[remove]);
         data[table]=row;
