@@ -17,7 +17,7 @@ vi.mock("@/lib/supabase/server", () => ({ getCurrentProfile: async () => mock.pr
     const query: any = {
       select: (value: string) => { mock.selects.push(value); return query; },
       eq: (key: string, value: string) => { if (key === "player_id" || (table === "players" && key === "id")) playerId = value; return query; },
-      gt: () => query, order: () => query, in: () => query, not: () => query,
+      gt: () => query, order: () => query, in: () => query, not: () => query, range: () => query,
       single: () => Promise.resolve({ data: people.find(p => p.id === playerId), error: null }),
       then: (resolve: any) => {
         let data: any[] = [];
