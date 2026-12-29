@@ -26,6 +26,9 @@ export default async function SeasonDetailPage({ params }: { params: Promise<{ i
   for (const result of results) if (result.error) throw new Error(result.error.message);
   const [{data:signups},{data:candidates},{data:players},{data:breakdown},{data:canManage}] = results;
   const today = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Toronto",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const defaultCancellationDate = season?.end_date
+    ? new Date(Date.parse(`${season.end_date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+    : today;
   return (
     <AppShell>
       <div className="grid gap-6">
@@ -40,12 +43,13 @@ export default async function SeasonDetailPage({ params }: { params: Promise<{ i
         <section className="panel grid gap-3 p-5">
           <h2 className="section-title">Season signups</h2>
           <p className="text-sm text-slate-600">Membership is independent of payments and carried credit. Historical signups remain available after cancellation.</p>
+          <p className="text-sm text-slate-600">The Manage date defaults to the day after the season ends, keeping the final session eligible. It is only saved when you click Cancel signup. Cancellation excludes that date and all later dates.</p>
           <DataTable rows={signups ?? []} columns={[
             {header:"Player",cell:(row:any)=>row.players?.display_name ?? row.player_id},
             {header:"Member from",cell:(row)=>row.effective_from},
             {header:"Cancelled from",cell:(row)=>row.cancelled_on ?? "—"},
             {header:"Source",cell:(row)=>row.source === "confirmed_import" ? "Confirmed roster" : "Manual"},
-            {header:"Manage",cell:(row)=>canManage && !row.cancelled_on ? <form action={cancelSeasonSignup} className="flex flex-wrap gap-2"><input type="hidden" name="season_id" value={id}/><input type="hidden" name="signup_id" value={row.id}/><input aria-label="Cancellation effective date" className="input" name="cancelled_on" type="date" defaultValue={today} required/><button className="btn-secondary">Cancel signup</button></form> : "—"}
+            {header:"Manage",cell:(row)=>canManage && !row.cancelled_on ? <form action={cancelSeasonSignup} className="flex flex-wrap gap-2"><input type="hidden" name="season_id" value={id}/><input type="hidden" name="signup_id" value={row.id}/><input aria-label="Cancellation effective date" className="input" name="cancelled_on" type="date" defaultValue={defaultCancellationDate} required/><button className="btn-secondary">Cancel signup</button></form> : "—"}
           ]}/>
           {canManage && <form action={saveSeasonSignup} className="flex flex-wrap items-end gap-3">
             <input type="hidden" name="season_id" value={id}/>
