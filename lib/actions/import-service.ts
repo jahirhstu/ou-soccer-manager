@@ -1,3 +1,5 @@
+import { isManualSignupRoster, signupCapacityFromText, manualSignupCapacity, manualSignupContext } from "../manual-signup";
+import { previewSignupAllocation, type SignupAllocationContext } from "../signup-allocation";
 import { loadSessionPricing } from "../season-pricing";
 import { importedSessionName, importPlaygroundCandidates, normalizeImportedTime } from "../import-session-details";
 import { createSupabaseAdminClient } from "../supabase/admin";
@@ -60,6 +62,11 @@ export async function parseWhatsAppText(rawText: string) {
   ensureRawTextWaitlistAttendance(parsed);
   sanitizeParsedNames(parsed);
   applyDropoutAttendanceOverrides(parsed);
+  if (isManualSignupRoster(parsed)) {
+    const capacity = signupCapacityFromText(rawText);
+    if (capacity != null) parsed.session = { ...parsed.session, capacity };
+    else if (parsed.session) delete parsed.session.capacity;
+  }
   return parsed;
 }
 
@@ -77,9 +84,12 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
     });
     importedSessionRateOverrides(formData);
     const parsed = JSON.parse(String(formData.get("parsedJson")));
+    parsed.rawText = input.rawText;
+    let manualAllocation: SignupAllocationContext | undefined;
     sanitizeParsedNames(parsed);
     applyDropoutAttendanceOverrides(parsed);
     ensureSentPaymentsAreParsed(parsed);
+    const manualRoster = isManualSignupRoster(parsed);
     const matches = new Map<string, string>();
     const ignoredNames = new Set<string>();
     const updatePlayerNames = new Set<string>();
@@ -181,6 +191,26 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
         .eq("id", input.sessionId).eq("organization_id", profile.organization_id).eq("program_id", program.id).maybeSingle();
       if (error || !session || (input.seasonId && input.seasonId !== session.season_id)) throw new Error("Choose a session in the selected season and program.");
     }
+    if (!linkedRun && manualRoster && manualSignupCapacity(parsed, formData.has("signupCapacity") ? formData.get("signupCapacity") : undefined) != null) {
+      const signups = input.seasonId && input.seasonId !== "__create__"
+        ? await supabase.from("season_signups").select("id,player_id,season_id,effective_from,cancelled_on")
+          .eq("organization_id",profile.organization_id).eq("program_id",program.id).eq("season_id",input.seasonId).limit(1000)
+        : { data: [], error: null };
+      if (signups.error) throw new Error(signups.error.message);
+      if ((signups.data?.length ?? 0) >= 1000) throw new Error("Season signup scope exceeds the safe review limit.");
+      const choices = Object.fromEntries([...formData.entries()].filter(([key]) => key.startsWith("match_")).map(([key,value]) => [cleanImportedPlayerName(key.slice(6)),String(value)]));
+      // Ignored names remain in the source order, but never become attendance.
+      const sourceParsed = { ...parsed, players: [...parsed.players, ...[...ignoredNames].filter(name => !parsed.players.some((p:any) => p.name === name)).map(name => ({name}))] };
+      manualAllocation = manualSignupContext(sourceParsed, {
+        players: identityPlayers ?? [], aliases: identityAliases ?? [], signups: signups.data ?? [],
+        seasonId: input.seasonId ?? "", date: formValue(formData,"createSessionDate") || parsed.session?.date || ""
+      }, formData.has("signupCapacity") ? formData.get("signupCapacity") : undefined);
+      const preview = previewSignupAllocation(parsed, manualAllocation!, choices, true);
+      if (preview.draft.needs_review) throw new Error(preview.draft.overflow ? "Season members exceed session capacity. Resolve capacity before confirming." : "Resolve or ignore every player name before confirming.");
+      if (!preview.draft.rows.some(row => row.status === "confirmed")) throw new Error("The signup has no confirmed players.");
+      Object.assign(parsed,preview.parsed);
+      parsed.session = { ...parsed.session, capacity: manualAllocation!.capacity };
+    }
     const targetSeasonId = await resolveTargetSeasonId({
       supabase,
       requestedSeasonId: input.seasonId,
@@ -215,6 +245,17 @@ export async function confirmWhatsAppImport(_: unknown, formData: FormData, cont
       organizationId: profile.organization_id
     });
 
+    if (manualAllocation) {
+      const resolvedPlayers = new Map(manualAllocation.players.map(player => [player.id,player]));
+      for (const player of parsed.players) {
+        const id = resolvePlayerId(playerIds,player.name);
+        if (id && !resolvedPlayers.has(id)) resolvedPlayers.set(id,{id,display_name:player.name});
+      }
+      const choices = Object.fromEntries(manualAllocation.names.map(name => [name,ignoredNames.has(name) ? "__ignore__" : resolvePlayerId(playerIds,name) ?? ""]));
+      const final = previewSignupAllocation(parsed,{...manualAllocation,players:[...resolvedPlayers.values()]},choices,true);
+      if (final.draft.needs_review) throw new Error("Signup identities changed; review the allocation again.");
+      Object.assign(parsed,final.parsed);
+    }
     for (const collection of [parsed.players, parsed.payments, parsed.attendance, parsed.goals]) {
       for (const row of collection ?? []) {
         const name = row.name ?? row.playerName ?? row.scorerName;

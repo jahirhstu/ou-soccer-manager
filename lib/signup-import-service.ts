@@ -1,5 +1,5 @@
 import { signupApplies } from "./season-pricing";
-import { applySignupAllocation, previewSignupAllocation, type SignupAllocationContext } from "./signup-allocation";
+import { orderedSignupNames, applySignupAllocation, previewSignupAllocation, type SignupAllocationContext } from "./signup-allocation";
 export { applySignupAllocation } from "./signup-allocation";
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { occurrences } from '@ou/communications';
 import { allocateSignup, asMessageSchedule, likelySignup, signupWindow, type GroupMessage, type SignupSchedule } from '../packages/communications/src/signup-import';
 import { createSupabaseAdminClient } from './supabase/admin';
 import { parseWhatsAppText, confirmWhatsAppImport } from './actions/import-service';
-import { normalizePlayerName, parseSessionDate } from './utils';
+import { parseSessionDate } from './utils';
 import type { ParsedWhatsAppImport } from './types';
 
 type DB = ReturnType<typeof createSupabaseAdminClient>;
@@ -84,27 +84,7 @@ export async function selectSignupMessage(messages: GroupMessage[], targetDate: 
   throw new SignupMessageNotFoundError('No weekly signup message found for the target session date');
 }
 
-/** The message's list order, rather than an LLM's output order, breaks priority ties. */
-export function orderedSignupNames(rawText: string, parsedNames: string[]) {
-  const lines = rawText.replace(/[\u200b-\u200f\u2060\ufeff*]/g, '').split(/\r?\n/);
-  const rawNames = lines.flatMap(line => {
-    const match = line.match(/^\s*\d{1,3}[.)]\s*(.+)$/u);
-    if (!match) return [];
-    const clean = normalizePlayerName(match[1].replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+[-–].*$/, '').replace(/[^\p{L}\p{M}\s.'-]/gu, ' ').replace(/\s+/g, ' ').trim());
-    return clean ? [clean] : [];
-  });
-  const key = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
-  const result: string[] = [];
-  for (const name of rawNames) {
-    const parsed = parsedNames.find(n => key(n) === key(name));
-    if (!parsed) throw new Error(`Parser did not preserve the numbered roster entry: ${name}`);
-    if (!result.includes(parsed)) result.push(parsed);
-  }
-  if (!result.length) throw new Error('No numbered signup roster found; manual import required');
-  // Weekly signup posts contain a complete numbered roster. Prose-derived guesses
-  // cannot add participants; missing real numbered names still fail above.
-  return result;
-}
+export { orderedSignupNames } from "./signup-allocation";
 async function identityScope(db: DB, run: SignupRun) {
   const [players, aliases, imports] = await Promise.all([
     db.from('players').select('id,display_name').eq('organization_id', run.organization_id).limit(1000),

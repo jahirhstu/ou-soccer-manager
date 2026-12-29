@@ -138,6 +138,7 @@ export type ParsedWhatsAppImport = {
     pricePerSession?: number;
   };
   session?: {
+    capacity?: number;
     name?: string;
     date?: string;
     location?: string;

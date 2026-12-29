@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { confirmWhatsAppImport, parseWhatsAppAction } from "@/lib/actions/import";
 import type { ParsedWhatsAppImport, Player, PlayerAlias, Playground, Season, Session } from "@/lib/types";
 import { importedSessionName, importPlaygroundCandidates } from "@/lib/import-session-details";
+import { isManualSignupRoster, previewManualSignup } from "@/lib/manual-signup";
 import { previewSignupAllocation, type SignupAllocationContext } from "@/lib/signup-allocation";
 import { resolvePlayerRate, seasonRateLabel, type RateSignup } from "@/lib/season-pricing";
 import { money } from "@/lib/utils";
@@ -72,12 +73,12 @@ export function ImportReviewTable({
   );
   const [rawText, setRawText] = useState(initialImport?.rawText ?? "");
   const [matchSelections, setMatchSelections] = useState<Record<string, string>>(initialImport?.selections ?? {});
-  const allocationContext = state?.allocation;
-  const allocationPreview = state?.parsed && allocationContext
+  let allocationContext = state?.allocation;
+  let allocationPreview = state?.parsed && allocationContext
     ? previewSignupAllocation(state.parsed, allocationContext, matchSelections)
     : undefined;
-  const parsed = allocationPreview?.parsed ?? state?.parsed;
-  const matchPlayers = allocationContext ? allocationContext.names.map(name => ({name})) : parsed?.players ?? [];
+  let parsed = allocationPreview?.parsed ?? state?.parsed;
+  let matchPlayers = allocationContext ? allocationContext.names.map(name => ({name})) : parsed?.players ?? [];
   const playersByName = new Map(players.map((player) => [normalizeName(player.display_name), player.id]));
   const playersById = new Map(players.map((player) => [player.id, player]));
   const aliasesByName = new Map(aliases.map((alias) => [alias.normalized_alias, alias]));
@@ -85,15 +86,19 @@ export function ImportReviewTable({
   const parsedSessionName = defaultImportedSessionName(parsed);
   const parsedSessionDate = parsed?.session?.date;
   const matchedSeasonByName = parsedSeasonName ? seasons.find((season) => normalizeName(season.name) === normalizeName(parsedSeasonName)) : undefined;
-  const matchedSession = parsed ? findMatchingSession(parsed, sessions) : undefined;
+  const signupSeason = !initialImport && parsed && isManualSignupRoster(parsed) && parsedSessionDate
+    ? matchedSeasonByName ?? seasons.filter(season => dateInSeason(parsedSessionDate,season))
+      .sort((a,b) => Number(b.status === "active") - Number(a.status === "active") || Number(a.status === "archived") - Number(b.status === "archived"))[0]
+    : undefined;
+  const matchedSession = parsed ? findMatchingSession(parsed, signupSeason ? sessions.filter(session => session.season_id === signupSeason.id) : sessions) : undefined;
   const matchedSeason =
     matchedSeasonByName
       ? matchedSeasonByName
       : matchedSession
       ? seasons.find((season) => season.id === matchedSession.season_id)
-      : parsedSessionDate
+      : signupSeason ?? (parsedSessionDate
         ? seasons.find((season) => dateInSeason(parsedSessionDate, season))
-        : undefined;
+        : undefined);
   const shouldOfferSeasonCreate = Boolean(
     parsed && !matchedSeason && (parsed.players.length || parsed.payments.length || parsedSeasonName || parsed.season?.startDate || parsed.session?.pricePerSession)
   );
@@ -132,6 +137,28 @@ export function ImportReviewTable({
   const [dateEdit,setDateEdit] = useState<{key:string;value:string} | null>(null);
   const pricingDate = dateEdit?.key === slotKey ? dateEdit.value : selectedSession?.session_date ?? parsed?.session?.date ?? "";
   const packageSlot = slotEdit?.key === slotKey ? Number(slotEdit.value) : selectedSession?.package_session_number ?? Math.max(0,...sessions.filter(s=>s.season_id===selectedSeasonId).map(s=>s.package_session_number??0))+1;
+
+  const manualRoster = Boolean(!initialImport && state?.parsed && isManualSignupRoster(state.parsed));
+  const [capacityEdit,setCapacityEdit] = useState<{key:string;value:string} | null>(null);
+  const capacityKey = `${slotKey}:${state?.parsed?.rawText ?? ""}`;
+  const capacityInput = capacityEdit?.key === capacityKey ? capacityEdit.value : String(state?.parsed?.session?.capacity ?? "");
+  let manualAllocationError: string | undefined;
+  if (manualRoster && state?.parsed) {
+    try {
+      const manualPreview = previewManualSignup(state.parsed, {
+        players, aliases, signups: seasonSignups, seasonId: selectedSeasonId, date: pricingDate
+      }, matchSelections, capacityInput);
+      if (manualPreview) {
+        allocationContext = manualPreview.context;
+        allocationPreview = manualPreview;
+        parsed = manualPreview.parsed;
+        matchPlayers = manualPreview.context.names.map(name => ({name}));
+        if (!manualPreview.draft.rows.some(row => row.status === "confirmed")) manualAllocationError = "The signup has no confirmed players.";
+      }
+    } catch (error) {
+      manualAllocationError = error instanceof Error ? error.message : "Review signup capacity and identities.";
+    }
+  }
 
   const [locationEdit, setLocationEdit] = useState<{key:string; text:string; id:string} | null>(null);
   const locationKey = `${selectedSessionId}:${state?.parsed?.rawText ?? ""}`;
@@ -206,7 +233,7 @@ export function ImportReviewTable({
           {initialImport && <input type="hidden" name="signupRunId" value={initialImport.runId}/>}
           {initialImport && Object.entries({...initialImport.selections,...matchSelections}).filter(([name,value])=>value==='__ignore__'&&!matchPlayers.some(player=>player.name===name)).map(([name,value])=><input key={name} type="hidden" name={`match_${name}`} value={value}/>)}
           <input name="rawText" type="hidden" value={parsed.rawText} />
-          <input name="parsedJson" type="hidden" value={JSON.stringify(parsed)} />
+          <input name="parsedJson" type="hidden" value={JSON.stringify(manualRoster ? state?.parsed : parsed)} />
           <details className="panel overflow-hidden">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink">LLM/parser JSON</summary>
             <pre className="max-h-96 overflow-auto border-t border-line bg-slate-950 p-4 text-xs leading-5 text-emerald-100">
@@ -384,6 +411,16 @@ export function ImportReviewTable({
               </div>
             </div>
           </details>
+          {manualRoster && <section className="panel grid min-w-0 gap-3 p-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:items-end">
+            <label className="grid min-w-0 gap-1 text-sm font-medium">Session capacity
+              <input className="input w-full min-w-0" name="signupCapacity" type="number" min="1" max="200" step="1" placeholder="Enter capacity" value={capacityInput} onChange={event => setCapacityEdit({key:capacityKey,value:event.target.value})} />
+            </label>
+            <div className="min-w-0 text-sm" aria-live="polite">
+              {allocationPreview ? <p className="font-semibold">{allocationPreview.draft.rows.filter(row => row.status === "confirmed").length} confirmed · {allocationPreview.draft.rows.filter(row => row.status === "waitlisted").length} waitlisted · capacity {allocationContext?.capacity}</p> : <p>{manualAllocationError ? "Allocation needs review." : "No capacity detected. Enter a capacity to fill available places."}</p>}
+              <p className="mt-1 text-slate-600">Eligible season members first, then message order. Open places are filled from both lists.</p>
+            </div>
+            {manualAllocationError && <p role="alert" className="text-sm text-amber-800 sm:col-span-2">{manualAllocationError}</p>}
+          </section>}
           <ReviewBlock title="Attendance" rows={allocationPreview ? allocationPreview.draft.rows.filter(row=>row.status!=="ignored").map(row=>`${row.name}: ${row.status}`) : parsed.attendance.map(row=>`${row.playerName}: ${row.status}`)}/>
           <ReviewBlock
             title="Teams"
@@ -453,7 +490,7 @@ export function ImportReviewTable({
           </details>
           {parsed.warnings.length ? <ReviewBlock title="Warnings" rows={parsed.warnings} warning /> : null}
           {allocationPreview?.draft.needs_review && <p className="text-sm text-amber-800">{allocationPreview.draft.overflow ? "Season members exceed session capacity. Resolve capacity before confirming." : "Resolve or ignore every player name before confirming. Attendance updates automatically."}</p>}
-          <button className="btn-primary w-fit" disabled={ambiguousPlayground || pending || confirmPending || initialImport?.status === "imported" || Boolean(allocationPreview?.draft.needs_review)}>
+          <button className="btn-primary w-fit" disabled={ambiguousPlayground || pending || confirmPending || initialImport?.status === "imported" || Boolean(manualAllocationError) || Boolean(allocationPreview?.draft.needs_review)}>
             {confirmPending ? "Confirming..." : "Confirm import"}
           </button>
         </form>
