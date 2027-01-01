@@ -1,5 +1,6 @@
 import { SessionRateSummary } from "@/components/SessionRateSummary";
-import { saveSeasonSignup, cancelSeasonSignup, configureSeasonPackage } from "@/lib/actions/season-signups";
+import { saveSeasonSignup, configureSeasonPackage } from "@/lib/actions/season-signups";
+import { CancelSeasonSignupForm } from "@/components/CancelSeasonSignupForm";
 import { packageSessionAmount, seasonRateLabel } from "@/lib/season-pricing";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -49,7 +50,7 @@ export default async function SeasonDetailPage({ params }: { params: Promise<{ i
             {header:"Member from",cell:(row)=>row.effective_from},
             {header:"Cancelled from",cell:(row)=>row.cancelled_on ?? "—"},
             {header:"Source",cell:(row)=>row.source === "confirmed_import" ? "Confirmed roster" : "Manual"},
-            {header:"Manage",cell:(row)=>canManage && !row.cancelled_on ? <form action={cancelSeasonSignup} className="flex flex-wrap gap-2"><input type="hidden" name="season_id" value={id}/><input type="hidden" name="signup_id" value={row.id}/><input aria-label="Cancellation effective date" className="input" name="cancelled_on" type="date" defaultValue={defaultCancellationDate} required/><button className="btn-secondary">Cancel signup</button></form> : "—"}
+            {header:"Manage",cell:(row)=>canManage && !row.cancelled_on ? <CancelSeasonSignupForm seasonId={id} signupId={row.id} effectiveFrom={row.effective_from} defaultDate={defaultCancellationDate}/> : "—"}
           ]}/>
           {canManage && <form action={saveSeasonSignup} className="flex flex-wrap items-end gap-3">
             <input type="hidden" name="season_id" value={id}/>

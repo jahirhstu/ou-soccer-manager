@@ -27,13 +27,27 @@ export async function saveSeasonSignup(form: FormData) {
   if (error) throw new Error(error.message);
   refresh(season.id);
 }
-export async function cancelSeasonSignup(form: FormData) {
+export type CancelSeasonSignupState = { error?: string; success?: boolean } | null;
+
+export async function cancelSeasonSignup(_state: CancelSeasonSignupState, form: FormData): Promise<CancelSeasonSignupState> {
   const { db, season } = await managerSeason(form);
   const signupId = z.string().uuid().parse(form.get("signup_id"));
-  const date = z.string().date().parse(form.get("cancelled_on"));
-  const { error } = await db.from("season_signups").update({cancelled_on:date}).eq("id",signupId).eq("season_id",season.id);
-  if (error) throw new Error(error.message);
+  const parsedDate = z.string().date().safeParse(form.get("cancelled_on"));
+  if (!parsedDate.success) return { error: "Enter a valid cancellation date." };
+  const date = parsedDate.data;
+  const { data: signup, error: lookupError } = await db.from("season_signups")
+    .select("effective_from").eq("id", signupId).eq("season_id", season.id).maybeSingle();
+  if (lookupError) return { error: lookupError.message };
+  if (!signup) return { error: "Signup not found in this season." };
+  if (date < signup.effective_from) return {
+    error: `Cancellation date must be on or after Member from (${signup.effective_from}).`
+  };
+  const { data: updated, error } = await db.from("season_signups").update({cancelled_on:date})
+    .eq("id",signupId).eq("season_id",season.id).select("id").maybeSingle();
+  if (error) return { error: error.message };
+  if (!updated) return { error: "Signup could not be cancelled. Refresh the page and try again." };
   refresh(season.id);
+  return { success: true };
 }
 export async function configureSeasonPackage(form: FormData) {
   const { db, season } = await managerSeason(form);
